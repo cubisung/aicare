@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "aicare": {
+      "command": "node",
+      "args": ["/DUONG/DAN/DEN/aicare/bin/aicare.js", "serve"]
+    }
+  }
+}
