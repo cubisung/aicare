@@ -1,0 +1,12 @@
+# Phụ thuộc (dự án không cần cài gì, vẫn chừa sẵn)
+node_modules/
+
+# Sổ việc và trang trạng thái sinh ra khi dùng
+.aicare/
+
+# Log, file tạm
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+coverage/
