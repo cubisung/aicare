@@ -1,0 +1,13 @@
+# Dán đoạn này vào ~/.codex/config.toml (hoặc file cấu hình Codex của bạn).
+# Thay /DUONG/DAN/DEN/aicare bằng đường dẫn thật tới thư mục aicare.
+# Trên Windows có thể dùng dạng: args = ["C:/tools/aicare/bin/aicare.js", "serve"]
+
+[mcp_servers.aicare]
+command = "node"
+args = ["/DUONG/DAN/DEN/aicare/bin/aicare.js", "serve"]
+startup_timeout_sec = 20
+
+# Tùy chọn: cấu hình web search cho verify_claim
+# [mcp_servers.aicare.env]
+# AICARE_SEARCH_PROVIDER = "brave"
+# AICARE_SEARCH_KEY = "khoa-cua-ban"
