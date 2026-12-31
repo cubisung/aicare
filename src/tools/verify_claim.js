@@ -5,7 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { norm, keyTokens, haystackHasAllTokens, clip, lineOfIndex } from "../lib/text.js";
-import { runCommand } from "../lib/run.js";
+import { runCommand, COMMAND_OFF } from "../lib/run.js";
+import { safePath } from "../lib/safe_path.js";
 import { webSearch, checkUrl, searchConfig } from "../lib/search.js";
 
 export const STATUS_LABEL = {
@@ -36,9 +37,9 @@ export function parseVnNumber(raw) {
     if (s.lastIndexOf(",") > s.lastIndexOf(".")) s = s.replace(/\./g, "").replace(",", ".");
     else s = s.replace(/,/g, "");
   } else if (hasDot) {
-    if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+    if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
   } else if (hasComma) {
-    if (/^\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, "");
+    if (/^[1-9]\d{0,2}(,\d{3})+$/.test(s)) s = s.replace(/,/g, "");
     else s = s.replace(",", ".");
   }
   const n = Number(s);
@@ -135,18 +136,17 @@ function checkFileContent(content, relPath, tokens, acc) {
   }
 }
 
-async function handleFileCheck(check, claimText, cwd, acc) {
+async function handleFileCheck(check, claimText, cwd, env, acc) {
   const rel = check.path;
   if (!rel || typeof rel !== "string") {
     acc.add("unverified", { type: "file", note: "Thiếu đường dẫn file trong checks." });
     return;
   }
-  const abs = path.resolve(cwd, rel);
   let content;
   try {
-    content = readTextFile(abs);
+    content = readTextFile(safePath(cwd, rel, env));
   } catch (e) {
-    acc.add("unverified", { type: "file", source: rel, note: `Không đọc được file: ${e.code || e.message}` });
+    acc.add("unverified", { type: "file", source: rel, note: `Không đọc được file: ${e.code === "OUTSIDE_PROJECT" ? e.message : e.code || e.message}` });
     return;
   }
   if (content === null) {
@@ -188,7 +188,11 @@ async function handleFileCheck(check, claimText, cwd, acc) {
   checkFileContent(content, rel, tokens, acc);
 }
 
-async function handleCommandCheck(check, cwd, env, acc) {
+async function handleCommandCheck(check, cwd, env, acc, allowCommand) {
+  if (allowCommand === false) {
+    acc.add("unverified", { type: "command", note: COMMAND_OFF });
+    return;
+  }
   const cmd = check.command;
   if (!cmd || (Array.isArray(cmd) && !cmd.length)) {
     acc.add("unverified", { type: "command", note: "Thiếu lệnh trong checks." });
@@ -279,12 +283,19 @@ async function handleSearchCheck(query, claimText, ctx, acc, opts = {}) {
 }
 
 /** Quét file trong thư mục làm việc để tìm nơi chứa đủ dữ kiện khóa. */
-export function scanWorkspace(cwd, tokens, files) {
+export function scanWorkspace(cwd, tokens, files, env = process.env) {
   const want = tokens.map((t) => norm(t.raw));
   const targets = [];
   const limit = 400;
   if (Array.isArray(files) && files.length) {
-    for (const f of files) if (typeof f === "string") targets.push(path.resolve(cwd, f));
+    for (const f of files) {
+      if (typeof f !== "string") continue;
+      try {
+        targets.push(safePath(cwd, f, env));
+      } catch {
+        /* ngoài dự án: bỏ qua */
+      }
+    }
   } else {
     const stack = [cwd];
     while (stack.length && targets.length < limit) {
@@ -398,9 +409,9 @@ export async function verifyClaim(rawClaim, ctx = {}) {
     const type = chk.type || (chk.command ? "command" : chk.path ? "file" : chk.url ? "url" : chk.query ? "search" : "");
     if (type === "file") {
       explicitFile = true;
-      await handleFileCheck(chk, chk.expect || text, cwd, acc);
+      await handleFileCheck(chk, chk.expect || text, cwd, env, acc);
     } else if (type === "command") {
-      await handleCommandCheck(chk, cwd, env, acc);
+      await handleCommandCheck(chk, cwd, env, acc, ctx.allowCommand);
     } else if (type === "url") {
       await handleUrlCheck(chk.url, ctx, acc);
     } else if (type === "search") {
@@ -423,7 +434,7 @@ export async function verifyClaim(rawClaim, ctx = {}) {
   const files = claim.files || claim.path || [];
   if (!explicitFile && !acc.state.verified && tokensForFiles.length && !acc.state.contradicted) {
     const explicitFiles = typeof files === "string" ? [files] : Array.isArray(files) ? files : [];
-    const matches = scanWorkspace(cwd, tokensForFiles, explicitFiles);
+    const matches = scanWorkspace(cwd, tokensForFiles, explicitFiles, env);
     if (matches.length) {
       acc.add("verified", {
         type: "file",

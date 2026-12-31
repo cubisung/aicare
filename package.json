@@ -1,6 +1,6 @@
 {
   "name": "aicare",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Bộ công cụ MCP giúp AI của mọi hãng tự kiểm, cảnh báo chỉ thị ẩn, chống trôi việc và hiểu ngữ cảnh người Việt. Cài một lần là chạy, không cần khóa API.",
   "type": "module",
   "license": "MIT",

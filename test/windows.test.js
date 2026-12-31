@@ -71,7 +71,7 @@ test("đường dẫn có khoảng trắng và tiếng Việt: hook, MCP và set
     cwd: project,
     input,
     encoding: "utf8",
-    env: { ...process.env, CLAUDE_PROJECT_DIR: project }
+    env: { ...process.env, AICARE_HOOK_MODE: "chan", CLAUDE_PROJECT_DIR: project }
   });
   assert.equal(direct.status, 0, direct.stderr);
   assert.equal(JSON.parse(direct.stdout.trim()).decision, "block");
@@ -87,7 +87,7 @@ test("đường dẫn có khoảng trắng và tiếng Việt: hook, MCP và set
   assert.equal(cmd, `node "${binPath}" hook stop`);
   // 3) Chạy đúng chuỗi lệnh đã cài (qua shell, có nháy) từ dự án khác, phiên khác.
   const input2 = JSON.stringify({ session_id: "win-2", hook_event_name: "Stop", last_assistant_message: RISKY });
-  const viaShell = spawnSync(cmd, { cwd: project, shell: true, input: input2, encoding: "utf8" });
+  const viaShell = spawnSync(cmd, { cwd: project, shell: true, input: input2, encoding: "utf8", env: { ...process.env, AICARE_HOOK_MODE: "chan" } });
   assert.equal(viaShell.status, 0, viaShell.stderr);
   assert.equal(JSON.parse(viaShell.stdout.trim()).decision, "block");
   assert.ok(fs.existsSync(path.join(project, ".aicare", "hooks", "blocked.log")));
@@ -100,7 +100,7 @@ test("đường dẫn có khoảng trắng và tiếng Việt: hook, MCP và set
     cwd: project,
     input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }) + "\n",
     encoding: "utf8",
-    env: { ...process.env, CLAUDE_PROJECT_DIR: project }
+    env: { ...process.env, AICARE_HOOK_MODE: "chan", CLAUDE_PROJECT_DIR: project }
   });
   assert.equal(init.status, 0, init.stderr);
   assert.equal(JSON.parse(init.stdout.trim()).result.serverInfo.name, "aicare");

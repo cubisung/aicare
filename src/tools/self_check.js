@@ -2,7 +2,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { runCommand } from "../lib/run.js";
+import crypto from "node:crypto";
+import { runCommand, COMMAND_OFF } from "../lib/run.js";
+import { safePath } from "../lib/safe_path.js";
 import { loadState } from "../lib/state.js";
 import { tokenize, overlapCount, clip } from "../lib/text.js";
 
@@ -23,7 +25,10 @@ function mapsToRequirement(check, reqTokens, index1) {
   return overlapCount(reqTokens, ct) >= need;
 }
 
-async function runCheck(raw, idx, cwd, env) {
+// Lệnh luôn thành công, không kiểm được gì: không tính là bằng chứng máy.
+const EMPTY_COMMAND_RE = /^\s*(true|:|echo\b[^&|;]*|exit(\s+0)?|cd\b[^&|;]*|ver)\s*$/i;
+
+async function runCheck(raw, idx, cwd, env, allowCommand) {
   const c = raw && typeof raw === "object" ? raw : {};
   let type = c.type;
   if (!type) type = c.command ? "command" : c.path ? "file" : "manual";
@@ -36,6 +41,9 @@ async function runCheck(raw, idx, cwd, env) {
     if (!c.command || (Array.isArray(c.command) && !c.command.length)) {
       return { ...out, status: "không đạt", evidence: "Thiếu lệnh.", output_tail: "" };
     }
+    if (allowCommand === false) return { ...out, status: "không đạt", evidence: COMMAND_OFF, output_tail: "" };
+    const flat = Array.isArray(c.command) ? c.command.join(" ") : String(c.command);
+    out.machine = !EMPTY_COMMAND_RE.test(flat);
     const res = await runCommand(c.command, {
       cwd: c.cwd ? path.resolve(cwd, c.cwd) : cwd,
       timeoutMs: Number(c.timeout_ms) > 0 ? Number(c.timeout_ms) : 120000,
@@ -61,15 +69,17 @@ async function runCheck(raw, idx, cwd, env) {
 
   if (type === "file") {
     if (!c.path) return { ...out, status: "không đạt", evidence: "Thiếu đường dẫn file." };
-    const abs = path.resolve(cwd, c.path);
+    out.machine = true;
+    let abs;
     let content;
     try {
+      abs = safePath(cwd, c.path, env);
       const st = fs.statSync(abs);
       if (!st.isFile()) throw new Error("không phải file");
       if (st.size > 2 * 1024 * 1024) throw new Error("file quá lớn");
       content = fs.readFileSync(abs, "utf8");
     } catch (e) {
-      return { ...out, status: "không đạt", evidence: `không đọc được ${c.path}: ${e.code || e.message}` };
+      return { ...out, status: "không đạt", evidence: `không đọc được ${c.path}: ${e.code === "OUTSIDE_PROJECT" ? e.message : e.code || e.message}` };
     }
     if (typeof c.contains === "string" && c.contains) {
       const line = content.split(/\r?\n/).findIndex((l) => l.includes(c.contains));
@@ -162,7 +172,7 @@ export async function selfCheck(params = {}, ctx = {}) {
 
   const checks = [];
   for (let i = 0; i < checksRaw.length; i++) {
-    checks.push(await runCheck(checksRaw[i], i, cwd, env));
+    checks.push(await runCheck(checksRaw[i], i, cwd, env, ctx.allowCommand));
   }
 
   // Đối chiếu từng yêu cầu với bằng chứng.
@@ -205,6 +215,10 @@ export async function selfCheck(params = {}, ctx = {}) {
   const allChecksPass = checks.every((c) => c.status === "đạt");
   const can_finish = hasSomething && allItemsPass && allChecksPass;
 
+  // Mục "manual" chỉ là AI tự khai: hook không coi đó là đã kiểm.
+  const machine_checked = checks.some((c) => c.machine === true && c.status === "đạt");
+  if (can_finish && !machine_checked) warnings.push("Chỉ có mục tự khai, chưa có lệnh kiểm hay file nào chứng minh. Phải nói rõ là tự đánh giá.");
+
   if (!hasSomething) warnings.push("Không có điều kiện hoàn thành hay mục kiểm nào. Chưa đủ căn cứ để nói xong việc.");
   if (items.some((it) => it.status === "thiếu bằng chứng")) warnings.push("Có mục thiếu bằng chứng. Bổ sung bằng chứng hoặc nói rõ là chưa kiểm.");
   if (items.some((it) => it.status === "không đạt")) warnings.push("Có mục không đạt. Sửa trước khi báo xong.");
@@ -216,13 +230,15 @@ export async function selfCheck(params = {}, ctx = {}) {
 
   const overall = can_finish ? "đạt" : "không đạt";
   const summary = can_finish
-    ? "ĐẠT: mọi yêu cầu và mục kiểm đều có bằng chứng đạt. Được phép báo xong, kèm bằng chứng."
+    ? "ĐẠT: mọi yêu cầu và mục kiểm đều có bằng chứng đạt. Được phép báo xong, kèm bằng chứng." + (machine_checked ? "" : " Lưu ý: chỉ là tự khai, chưa có máy kiểm.")
     : "KHÔNG ĐẠT: chưa đủ bằng chứng hoặc còn mục không đạt. Không được nói xong việc.";
 
   return {
     tool: "self_check",
     overall,
     can_finish,
+    evidence_level: machine_checked ? "may_kiem" : "tu_khai",
+    ticket: `ve-${crypto.randomBytes(8).toString("hex")}`,
     summary,
     table,
     items,

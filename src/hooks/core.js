@@ -5,12 +5,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { guardText } from "../tools/guard_text.js";
-import { norm, clip } from "../lib/text.js";
+import { clip } from "../lib/text.js";
 import { appendJsonl, readActivity, aicareDir } from "../lib/activity.js";
-
-// Câu được coi là "báo đã xong / đã sửa" (so trên văn bản đã bỏ dấu).
-const COMPLETION_RE =
-  /\b(xong|hoan thanh|da sua|da fix|da lam xong|da chay test|da chay thu|da kiem tra|da kiem|test pass|tests pass|pass het|tat ca (deu )?(dat|pass)|all tests pass|fixed|done|completed)\b/;
+import { claimsCompletion } from "./completion.js";
+import { resolveMode } from "./mode.js";
 
 const CURSOR_REMINDER =
   "aicare: trước khi kết thúc, hãy gọi công cụ aicare self_check với lệnh kiểm thật và bằng chứng " +
@@ -109,23 +107,44 @@ function contentToText(content) {
   return "";
 }
 
-/** Đã có lần gọi self_check đạt (can_finish = true) trong thời hạn chưa. */
-export function recentSelfCheckPass(cwd, { now = Date.now(), maxAgeMs } = {}) {
-  const limit = Number.isFinite(maxAgeMs) ? maxAgeMs : DEFAULT_MAX_AGE_MIN * 60 * 1000;
-  const events = readActivity(cwd);
-  let latest = null;
-  for (const ev of events) {
-    if (!ev || ev.type !== "tool_call" || ev.tool !== "self_check") continue;
-    if (ev.can_finish !== true) continue;
-    const t = Date.parse(ev.at);
-    if (!Number.isFinite(t)) continue;
-    if (now - t <= limit && now - t >= -5 * 60 * 1000) latest = t;
+/** Phiên này có thấy vé self_check không. null = không đọc được transcript, không kết luận được. */
+function ticketInTranscript(ticket, transcriptPath) {
+  if (!ticket || !transcriptPath) return null;
+  try {
+    const st = fs.statSync(transcriptPath);
+    if (!st.isFile() || st.size > 32 * 1024 * 1024) return null;
+    return fs.readFileSync(transcriptPath, "utf8").includes(ticket);
+  } catch {
+    return null;
   }
-  return { passed: latest !== null, age_ms: latest === null ? null : Math.max(0, now - latest) };
+}
+
+/**
+ * Tìm lần gọi self_check còn giá trị: đạt, có máy kiểm (không chỉ tự khai), chưa quá hạn,
+ * chưa dùng cho lần báo xong trước, và thuộc đúng phiên này khi đọc được transcript.
+ */
+export function recentSelfCheckPass(cwd, { now = Date.now(), maxAgeMs, transcriptPath, usedTickets = [], activity } = {}) {
+  const limit = Number.isFinite(maxAgeMs) ? maxAgeMs : DEFAULT_MAX_AGE_MIN * 60 * 1000;
+  const events = Array.isArray(activity) ? activity : readActivity(cwd);
+  let selfDeclared = false;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i];
+    if (!ev || ev.type !== "tool_call" || ev.tool !== "self_check" || ev.can_finish !== true) continue;
+    const t = Date.parse(ev.at);
+    if (!Number.isFinite(t) || now - t > limit || now - t < -5 * 60 * 1000) continue;
+    if (ev.ticket && usedTickets.includes(ev.ticket)) continue;
+    if (ticketInTranscript(ev.ticket, transcriptPath) === false) continue;
+    if (ev.evidence_level === "tu_khai") {
+      selfDeclared = true;
+      continue;
+    }
+    return { passed: true, age_ms: Math.max(0, now - t), ticket: ev.ticket || null, self_declared: false };
+  }
+  return { passed: false, age_ms: null, ticket: null, self_declared: selfDeclared };
 }
 
 /** Kiểm một câu trả lời của AI. Trả về kết luận và lý do. */
-export function evaluateReply({ text, cwd, env = process.env, now = Date.now(), activity } = {}) {
+export function evaluateReply({ text, cwd, env = process.env, now = Date.now(), activity, transcriptPath, usedTickets } = {}) {
   const content = String(text ?? "");
   const maxAgeMin = positiveNumber(env?.AICARE_HOOK_SELFCHECK_MAX_AGE_MIN, DEFAULT_MAX_AGE_MIN);
   const strict = String(env?.AICARE_HOOK_STRICT || "") === "1";
@@ -145,29 +164,16 @@ export function evaluateReply({ text, cwd, env = process.env, now = Date.now(), 
     });
   }
 
-  const isCompletion = COMPLETION_RE.test(norm(content));
-  let hasSelfCheck = false;
+  const isCompletion = claimsCompletion(content);
+  let check = { passed: false, ticket: null };
   if (isCompletion) {
-    let check;
-    if (Array.isArray(activity)) {
-      const limit = maxAgeMin * 60 * 1000;
-      check = {
-        passed: activity.some((ev) => {
-          if (!ev || ev.type !== "tool_call" || ev.tool !== "self_check" || ev.can_finish !== true) return false;
-          const t = Date.parse(ev.at);
-          return Number.isFinite(t) && now - t <= limit && now - t >= -5 * 60 * 1000;
-        })
-      };
-    } else {
-      check = recentSelfCheckPass(cwd, { now, maxAgeMs: maxAgeMin * 60 * 1000 });
-    }
-    hasSelfCheck = check.passed;
-    if (!hasSelfCheck) {
+    check = recentSelfCheckPass(cwd, { now, maxAgeMs: maxAgeMin * 60 * 1000, transcriptPath, usedTickets, activity });
+    if (!check.passed) {
       issues.push({
         type: "chua_tu_kiem",
-        message:
-          `Câu trả lời báo đã xong/đã sửa nhưng chưa có lần gọi công cụ aicare self_check nào đạt ` +
-          `(overall = "đạt", can_finish = true) trong ${maxAgeMin} phút qua.`
+        message: check.self_declared
+          ? "Câu trả lời báo đã xong nhưng self_check chỉ có mục tự khai (manual), chưa có lệnh kiểm hay file nào chứng minh."
+          : `Câu trả lời báo đã xong/đã sửa nhưng chưa có lần gọi công cụ aicare self_check nào đạt cho việc này trong ${maxAgeMin} phút qua.`
       });
     }
   }
@@ -177,7 +183,8 @@ export function evaluateReply({ text, cwd, env = process.env, now = Date.now(), 
     issues,
     guard: { verdict: guard.verdict, counts: guard.counts, warning_count: guard.warning_count, warnings: guard.warnings },
     needs_self_check: isCompletion,
-    has_self_check: hasSelfCheck
+    has_self_check: check.passed,
+    ticket: check.ticket
   };
 }
 
@@ -201,11 +208,16 @@ export function blockReason(issues) {
  */
 export function runStopHook({ input = {}, cwd, env = process.env, now = Date.now(), platform = "claude" } = {}) {
   const projectCwd = cwd || (typeof input.cwd === "string" && input.cwd) || process.cwd();
+  const pass = (reason) => ({ block: false, capped: false, reason, issues: [], platform, output: null });
+  const { mode } = resolveMode({ cwd: projectCwd, env });
+  if (mode === "tat") return { ...pass("Hook đang tắt."), mode };
+  // AI đang sửa sau lần chặn trước: không chặn tiếp, tránh lặp và tốn lượt.
+  if (input.stop_hook_active === true) return { ...pass("Đang trong lượt sửa sau khi bị chặn."), mode };
   const text = extractReplyText(input);
 
   if (!text || !text.trim()) {
     // Cursor không phải lúc nào cũng gửi nội dung câu trả lời: nhắc AI gọi self_check một lần.
-    if (platform === "cursor" && input.status === "completed" && Number(input.loop_count ?? 0) < 1) {
+    if (mode === "chan" && platform === "cursor" && input.status === "completed" && Number(input.loop_count ?? 0) < 1) {
       return {
         block: true,
         capped: false,
@@ -219,15 +231,25 @@ export function runStopHook({ input = {}, cwd, env = process.env, now = Date.now
     return { block: false, capped: false, reason: "Không có nội dung câu trả lời để kiểm.", issues: [], platform, output: null };
   }
 
-  const evaluation = evaluateReply({ text, cwd: projectCwd, env, now });
+  const aicareFlag = String(env?.AICARE_ACTIVITY || "") === "0";
+  const st = aicareFlag ? { sessions: {} } : readState(projectCwd);
+  const usedTickets = Array.isArray(st.used_tickets) ? st.used_tickets : [];
+  const evaluation = evaluateReply({ text, cwd: projectCwd, env, now, transcriptPath: input.transcript_path, usedTickets });
   if (evaluation.ok) {
-    return { block: false, capped: false, reason: "", issues: [], guard: evaluation.guard, platform, output: null };
+    // Vé chỉ dùng cho một lần báo xong; việc sau phải kiểm lại.
+    if (evaluation.ticket && !aicareFlag) writeState(projectCwd, { ...st, used_tickets: [...usedTickets, evaluation.ticket].slice(-50) });
+    return { block: false, capped: false, reason: "", issues: [], guard: evaluation.guard, platform, mode, output: null };
+  }
+
+  if (mode === "nhac") {
+    const note = "aicare nhắc: " + evaluation.issues.map((it) => it.message).join(" ");
+    // systemMessage chỉ hiện cho người dùng, không gọi thêm lượt AI. Cursor không có kênh tương đương nên chỉ ghi nhật ký.
+    if (!aicareFlag) appendJsonl(blockedLogFile(projectCwd), { type: "reminder", platform, session_id: String(input.session_id || input.conversation_id || "mac-dinh"), issues: evaluation.issues.map((it) => it.type) });
+    return { block: false, capped: false, reminder: true, reason: note, issues: evaluation.issues, guard: evaluation.guard, platform, mode, output: platform === "cursor" ? null : { systemMessage: note } };
   }
 
   const sessionId = String(input.session_id || input.conversation_id || "mac-dinh");
   const maxBlocks = Math.floor(positiveNumber(env?.AICARE_HOOK_MAX_BLOCKS, DEFAULT_MAX_BLOCKS));
-  const aicareFlag = String(env?.AICARE_ACTIVITY || "") === "0";
-  const st = aicareFlag ? { sessions: {} } : readState(projectCwd);
   const entry = st.sessions[sessionId] && typeof st.sessions[sessionId] === "object" ? st.sessions[sessionId] : { blocks: [] };
   const recent = (Array.isArray(entry.blocks) ? entry.blocks : []).filter((b) => b && now - b.at <= BLOCK_WINDOW_MS);
   const hash = crypto.createHash("sha1").update(text).digest("hex").slice(0, 12);

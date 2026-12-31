@@ -57,10 +57,10 @@ test("mcp: initialize trả về tên máy chủ, phiên bản giao thức và h
   assert.equal(r2.result.protocolVersion, "2025-06-18");
 });
 
-test("mcp: tools/list có đủ 7 công cụ và mỗi công cụ có schema", async () => {
+test("mcp: tools/list có đủ 8 công cụ và mỗi công cụ có schema", async () => {
   const r = await handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" });
   const names = r.result.tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ["check_facts", "effort_hint", "guard_text", "self_check", "task_state", "verify_claim", "vn_context"]);
+  assert.deepEqual(names, ["check_calc", "check_facts", "effort_hint", "guard_text", "self_check", "task_state", "verify_claim", "vn_context"]);
   for (const t of r.result.tools) {
     assert.ok(t.description.length > 20, t.name + " cần mô tả rõ");
     assert.equal(t.inputSchema.type, "object");
@@ -104,7 +104,7 @@ test("mcp: JSON hỏng trả về lỗi phân tích -32700, batch được xử 
   );
   assert.equal(batch.length, 2);
   assert.equal(batch[0].id, 1);
-  assert.equal(batch[1].result.tools.length, 7);
+  assert.equal(batch[1].result.tools.length, 8);
 });
 
 test("mcp: chạy tiến trình con qua stdio như client thật (initialize, tools/list, task_state)", async () => {
@@ -122,7 +122,7 @@ test("mcp: chạy tiến trình con qua stdio như client thật (initialize, to
   assert.equal(code, 0, err);
   assert.equal(parsed.length, 4, "thông báo không được trả lời, còn lại 4 phản hồi");
   assert.equal(parsed[0].result.serverInfo.name, "aicare");
-  assert.equal(parsed[1].result.tools.length, 7);
+  assert.equal(parsed[1].result.tools.length, 8);
   const stateRes = JSON.parse(parsed[2].result.content[0].text);
   assert.equal(stateRes.created, true);
   assert.ok(fs.existsSync(path.join(cwd, ".aicare", "state.json")));
@@ -162,7 +162,7 @@ test("mcp HTTP: POST /mcp xử lý JSON-RPC, GET /tools và /state.json hoạt �
     assert.equal(noti.status, 202);
 
     const tools = await (await fetch(`${base}/tools`)).json();
-    assert.equal(tools.tools.length, 7);
+    assert.equal(tools.tools.length, 8);
 
     const state = await (await fetch(`${base}/state.json`)).json();
     assert.equal(state.exists, true);
@@ -191,7 +191,7 @@ test("CLI: tools, version, doctor, state, page chạy được", async () => {
   const c1 = collect();
   assert.equal(await runCli(["tools"], { stdout: c1.stdout, stderr: c1.stderr }), 0);
   assert.match(c1.io.out, /guard_text/);
-  assert.match(c1.io.out, /7 công cụ/);
+  assert.match(c1.io.out, /8 công cụ/);
 
   const c2 = collect();
   assert.equal(await runCli(["version"], { stdout: c2.stdout, stderr: c2.stderr }), 0);

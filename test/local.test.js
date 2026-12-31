@@ -75,7 +75,7 @@ test("7 công cụ bảo vệ chính chạy tại máy với môi trường rỗ
   });
 });
 
-test("tiến trình con với môi trường trống (chỉ có PATH) vẫn chạy đủ 7 công cụ và không gọi mạng", () => {
+test("tiến trình con với môi trường trống (chỉ có PATH) vẫn chạy đủ 8 công cụ và không gọi mạng", () => {
   const script = `
     globalThis.fetch = async () => { throw new Error("không được gọi mạng"); };
     const { callTool } = await import(${JSON.stringify(path.join(ROOT, "src", "tools", "index.js"))});

@@ -192,9 +192,9 @@ test("injectSystemMandate: chèn chỉ thị bắt buộc, giữ system gốc, k
   assert.ok(noSystem[0].content.includes(MANDATE_MARKER));
 });
 
-test("toOpenAiTools: có đủ 7 công cụ aicare dạng function calling", () => {
+test("toOpenAiTools: có đủ 8 công cụ aicare dạng function calling", () => {
   const tools = toOpenAiTools();
-  assert.equal(tools.length, 7);
+  assert.equal(tools.length, 8);
   const names = tools.map((t) => t.function.name);
   for (const n of ["guard_text", "verify_claim", "check_facts", "task_state", "self_check", "vn_context", "effort_hint"]) {
     assert.ok(names.includes(n), `thiếu công cụ ${n}`);
@@ -253,7 +253,7 @@ test("Cầu nối: chèn system prompt + danh sách công cụ khi gọi nhà cu
     assert.ok(sent.body.messages[0].content.includes(MANDATE_MARKER));
     assert.ok(sent.body.messages[0].content.includes("Trả lời ngắn gọn."));
     const toolNames = sent.body.tools.map((t) => t.function.name);
-    assert.equal(toolNames.length, 7);
+    assert.equal(toolNames.length, 8);
     assert.ok(toolNames.includes("self_check"));
 
     const json = await res.json();

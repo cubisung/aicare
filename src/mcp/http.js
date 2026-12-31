@@ -1,11 +1,12 @@
 // HTTP đơn giản cho aicare: POST /mcp (JSON-RPC), GET / (trang sổ việc), GET /state.json, GET /tools.
-// Không có xác thực — chỉ nên nghe 127.0.0.1.
+// Chỉ nhận yêu cầu từ máy cục bộ, hoặc có token AICARE_HTTP_TOKEN. Lệnh shell tắt trừ khi AICARE_HTTP_ALLOW_COMMAND=1.
 
 import http from "node:http";
 import { handleMessage, SERVER_NAME, SERVER_VERSION } from "./server.js";
 import { listTools } from "../tools/index.js";
 import { loadState } from "../lib/state.js";
 import { renderStatePage } from "../lib/page.js";
+import { rejectRequest } from "../lib/http_guard.js";
 
 const MAX_BODY = 2 * 1024 * 1024;
 
@@ -41,8 +42,11 @@ function readBody(req) {
 export function createHttpServer(ctx = {}) {
   const cwd = ctx.cwd || process.cwd();
   const env = ctx.env || process.env;
+  const allowCommand = String(env.AICARE_HTTP_ALLOW_COMMAND || "") === "1";
   return http.createServer(async (req, res) => {
     try {
+      const denied = rejectRequest(req, env);
+      if (denied) return sendJson(res, denied.status, { error: denied.message });
       const url = new URL(req.url || "/", "http://localhost");
       if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/state")) {
         let state = null;
@@ -86,7 +90,7 @@ export function createHttpServer(ctx = {}) {
         if (Array.isArray(parsed)) {
           const out = [];
           for (const m of parsed) {
-            const r = await handleMessage(m, { cwd, env });
+            const r = await handleMessage(m, { cwd, env, allowCommand });
             if (r) out.push(r);
           }
           if (!out.length) {
@@ -95,7 +99,7 @@ export function createHttpServer(ctx = {}) {
           }
           return sendJson(res, 200, out);
         }
-        const result = await handleMessage(parsed, { cwd, env });
+        const result = await handleMessage(parsed, { cwd, env, allowCommand });
         if (result === null) {
           res.writeHead(202);
           return res.end();

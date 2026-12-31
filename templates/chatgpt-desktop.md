@@ -8,8 +8,8 @@ Dán nội dung `skills/aicare/SKILL.md` vào phần hướng dẫn riêng (cust
 
 ## Cách 2: Chạy HTTP cục bộ + đường hầm (nâng cao)
 
-1. Chạy `aicare serve --http --port 3611` trên máy bạn.
+1. Đặt biến `AICARE_HTTP_TOKEN` (chuỗi ngẫu nhiên từ 16 ký tự), rồi chạy `aicare serve --http --port 3611` trên máy bạn.
 2. Mở một đường hầm HTTPS tới cổng đó (ví dụ cloudflared, ngrok — tự cài và tự chịu trách nhiệm bảo mật).
 3. Khai báo địa chỉ `https://<địa-chỉ-đường-hầm>/mcp` trong phần MCP/Connector của ứng dụng.
 
-**Cảnh báo thật thà:** máy chủ HTTP của aicare **không có xác thực**. Ai biết đường link đều gọi được các công cụ (kể cả lệnh kiểm tra). Chỉ dùng đường hầm khi bạn hiểu rủi ro, hoặc chờ bản sau có khóa truy cập. Với ChatGPT desktop, cách 1 an toàn và đơn giản hơn.
+**Cảnh báo thật thà:** yêu cầu qua đường hầm phải gửi `Authorization: Bearer <token>`; không có token thì bị từ chối. Ứng dụng không cho đặt header này thì không dùng được cách 2. Ai có cả link lẫn token đều gọi được công cụ; lệnh shell tắt sẵn, đừng bật khi dùng đường hầm. Với ChatGPT desktop, cách 1 an toàn và đơn giản hơn.

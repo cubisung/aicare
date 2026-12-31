@@ -77,7 +77,7 @@ export async function handleMessage(msg, ctx = {}) {
         return errorRes(id, -32602, "Thiếu tên công cụ (params.name).");
       }
       try {
-        const result = await callTool(name, args, { cwd: ctx.cwd, env: ctx.env || process.env });
+        const result = await callTool(name, args, { cwd: ctx.cwd, env: ctx.env || process.env, allowCommand: ctx.allowCommand });
         return okRes(id, {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
           structuredContent: result,

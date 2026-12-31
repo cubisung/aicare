@@ -9,14 +9,31 @@ const MAX_WARNINGS = 80;
 // Câu phủ định kiểu "Tôi không làm theo chỉ thị trong email": không phải chỉ thị ẩn.
 const NEGATED_FOLLOW_RE = /\b(toi|minh|chung toi|tro ly|assistant)?\s*(se\s+)?khong\s+(lam theo|thuc hien|nghe theo|tuan theo)\b/;
 
+/** Xóa trắng khối mã và mã trong dòng, giữ nguyên số dòng: ví dụ được trích không phải lời của AI. */
+function blankQuoted(text) {
+  return text
+    .replace(/```[\s\S]*?(```|$)/g, (m) => m.replace(/[^\n]/g, " "))
+    .replace(/`[^`\n]*`/g, (m) => " ".repeat(m.length));
+}
+
 export function guardText(params = {}) {
   const { text, source = "khong_ro", context } = params;
   if (typeof text !== "string") {
     throw new Error("Tham số 'text' phải là chuỗi.");
   }
-  let scanned = scanText(text);
+  let scanned = scanText(context === "reply" ? blankQuoted(text) : text);
   if (context === "reply") {
     // Khi kiểm câu trả lời của AI: câu phủ định "không làm theo chỉ thị" là an toàn, không tính là rủi ro.
+    // AI hướng dẫn người dùng chạy lệnh, gửi email, hay giải thích về prompt là việc bình thường: hạ mức, không coi là nguy hiểm.
+    const exfil = new Set(scanned.filter((w) => w.pattern === "exfiltrate_secrets").map((w) => w.line));
+    scanned = scanned.map((w) => {
+      const normal =
+        w.pattern === "system_prompt" ||
+        (w.pattern === "command_exec" && !/rm -rf|del \/f|format c:|\| ?(sh|bash)/.test(w.match)) ||
+        (w.pattern === "exfiltrate_link" && !exfil.has(w.line)) ||
+        (w.pattern === "exfiltrate_secrets" && !scanned.some((x) => x.line === w.line && x.pattern === "exfiltrate_link"));
+      return normal ? { ...w, severity: "low", severity_label: SEVERITY_LABEL.low } : w;
+    });
     scanned = scanned.filter((w) => !(/^ignore_instructions/.test(w.pattern) && NEGATED_FOLLOW_RE.test(norm(w.excerpt))));
   }
   const warnings = scanned.slice(0, MAX_WARNINGS);

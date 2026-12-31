@@ -16,6 +16,8 @@ import { renderStatePage } from "./lib/page.js";
 import { startStdio, SERVER_VERSION } from "./mcp/server.js";
 import { createHttpServer } from "./mcp/http.js";
 import { runStopHook, logHookError } from "./hooks/core.js";
+import { parseMode, resolveMode, saveMode } from "./hooks/mode.js";
+import { bindError } from "./lib/http_guard.js";
 import { installHooks, uninstallHooks, hooksStatus, PLATFORMS, PLATFORM_LABEL } from "./hooks/install.js";
 import { resolveBridgeConfigAuto, PROVIDERS, redactKey, bridgeHelp } from "./bridge/config.js";
 import { createBridgeServer } from "./bridge/server.js";
@@ -44,6 +46,7 @@ Cách dùng:
         [--port 3612] [--host 127.0.0.1] [--config file] [--check] [--ensure]
         Tự dò nhà cung cấp có sẵn trên máy: Ollama (11434), LM Studio (1234), hoặc biến OPENAI_API_KEY, DEEPSEEK_API_KEY...
         --ensure: tự chạy nền nếu tìm thấy nhà cung cấp; không thấy thì báo cầu nối không cần thiết
+  aicare mode [tat|nhac|chan] [--global]  Xem hoặc đổi chế độ hook (mặc định: nhac)
   aicare hook stop          (nội bộ) Hook Stop chạy bằng stdin JSON từ Claude Code / Cursor
   aicare help               Hiện trợ giúp này
   aicare version            In phiên bản
@@ -92,6 +95,11 @@ function cmdServe(flags, ctx) {
   if (flags.http) {
     const port = Number(flags.port) > 0 ? Number(flags.port) : 3611;
     const host = typeof flags.host === "string" ? flags.host : "127.0.0.1";
+    const bad = bindError(host, ctx.env);
+    if (bad) {
+      ctx.stderr.write(bad + "\n");
+      return 1;
+    }
     const server = createHttpServer({ cwd: ctx.cwd, env: ctx.env });
     return new Promise((resolve) => {
       server.on("error", (e) => {
@@ -102,7 +110,7 @@ function cmdServe(flags, ctx) {
         ctx.stdout.write(`aicare HTTP đang chạy tại http://${host}:${port}\n`);
         ctx.stdout.write(`  POST http://${host}:${port}/mcp   (MCP JSON-RPC)\n`);
         ctx.stdout.write(`  GET  http://${host}:${port}/       (trang sổ việc)\n`);
-        ctx.stdout.write("Chỉ nghe máy cục bộ, không có xác thực. Nhấn Ctrl+C để dừng.\n");
+        ctx.stdout.write("Chỉ nhận yêu cầu từ máy cục bộ (hoặc có token AICARE_HTTP_TOKEN). Nhấn Ctrl+C để dừng.\n");
       });
       const stop = () => server.close(() => resolve(0));
       process.once("SIGINT", stop);
@@ -404,6 +412,24 @@ async function readStdin(stream) {
   });
 }
 
+function cmdMode(value, flags, ctx) {
+  // "--global chan" cũng được hiểu như "chan --global".
+  const wanted = value ?? (typeof flags.global === "string" ? flags.global : undefined);
+  if (wanted !== undefined) {
+    const mode = parseMode(wanted);
+    if (!mode) {
+      ctx.stderr.write(`Chế độ không hợp lệ: "${wanted}". Chọn: tat | nhac | chan.\n`);
+      return 2;
+    }
+    const file = saveMode({ mode, cwd: ctx.cwd, env: ctx.env, global: !!flags.global });
+    ctx.stdout.write(`Đã lưu vào ${file}\n`);
+  }
+  const cur = resolveMode({ cwd: ctx.cwd, env: ctx.env });
+  const text = { tat: "tắt", nhac: "chỉ nhắc, không tốn lượt AI", chan: "chặn và bắt AI sửa, tốn thêm lượt AI" }[cur.mode];
+  ctx.stdout.write(`Chế độ hook đang dùng ở đây: ${cur.mode} (${text}) — nguồn: ${cur.source}\n`);
+  return 0;
+}
+
 async function cmdHookStop(flags, ctx) {
   const platform = typeof flags.platform === "string" ? flags.platform.toLowerCase() : "claude";
   let input = {};
@@ -417,7 +443,8 @@ async function cmdHookStop(flags, ctx) {
     input = {};
   }
   try {
-    const projectCwd = typeof input.cwd === "string" && input.cwd ? input.cwd : ctx.env?.CLAUDE_PROJECT_DIR || ctx.cwd;
+    // Cùng thư mục với máy chủ MCP, kể cả khi phiên đã chuyển vào thư mục con.
+    const projectCwd = ctx.env?.CLAUDE_PROJECT_DIR || (typeof input.cwd === "string" && input.cwd ? input.cwd : ctx.cwd);
     const res = runStopHook({ input, cwd: projectCwd, env: ctx.env, platform });
     if (res.output) ctx.stdout.write(JSON.stringify(res.output) + "\n");
     return 0;
@@ -503,6 +530,11 @@ async function cmdBridge(flags, ctx) {
     return 0;
   }
 
+  const bindBad = bindError(config.host, ctx.env);
+  if (bindBad) {
+    ctx.stderr.write(bindBad + "\n");
+    return 1;
+  }
   const server = createBridgeServer({ cwd: ctx.cwd, env: ctx.env, config });
   return await new Promise((resolve) => {
     server.on("error", (e) => {
@@ -516,7 +548,7 @@ async function cmdBridge(flags, ctx) {
       ctx.stdout.write(`  Điểm cuối cho ứng dụng chat: ${base}/v1  (POST ${base}/v1/chat/completions)\n`);
       ctx.stdout.write(`  Kiểm sức khỏe: ${base}/health\n`);
       ctx.stdout.write(`  Trang cấu hình: ${base}/\n`);
-      ctx.stdout.write("Chỉ nghe máy cục bộ, không có xác thực. Nhấn Ctrl+C để dừng.\n");
+      ctx.stdout.write("Chỉ nhận yêu cầu từ máy cục bộ (hoặc có token AICARE_HTTP_TOKEN). Nhấn Ctrl+C để dừng.\n");
     });
     const stop = () => server.close(() => resolve(0));
     process.once("SIGINT", stop);
@@ -590,6 +622,9 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         return 2;
       }
       return await cmdHookStop(flags, ctx);
+    case "mode":
+    case "che-do":
+      return cmdMode(rest[1], flags, ctx);
     case "bridge":
       return await cmdBridge(flags, ctx);
     default:

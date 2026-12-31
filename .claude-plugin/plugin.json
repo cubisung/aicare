@@ -1,8 +1,8 @@
 {
   "name": "aicare",
   "displayName": "aicare — bộ công cụ tự kiểm cho AI",
-  "version": "0.3.0",
-  "description": "Cài một lần, tự khai máy chủ MCP aicare và hook Stop chặn câu trả lời rủi ro hoặc chưa tự kiểm cho mọi dự án. Chạy hoàn toàn tại máy, không cần khóa API, không cần chạy máy chủ.",
+  "version": "0.4.0",
+  "description": "Cài một lần, tự khai máy chủ MCP aicare và hook Stop nhắc (hoặc chặn, nếu bật) câu trả lời rủi ro hoặc chưa tự kiểm cho mọi dự án. Chạy hoàn toàn tại máy, không cần khóa API, không cần chạy máy chủ.",
   "author": {
     "name": "Lê Hồng Sơn (cubisung)",
     "url": "https://github.com/cubisung"

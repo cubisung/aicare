@@ -4,7 +4,7 @@
 > Giấy phép MIT, chủ sở hữu: **Lê Hồng Sơn (cubisung)**, Việt Nam.
 
 `aicare` là một **máy chủ MCP** (Model Context Protocol) viết bằng Node.js, không cần cài gói ngoài.
-Nó cung cấp 6 nhóm công cụ để **bất kỳ AI nào** (Claude Code, Codex, Cursor, Antigravity, ChatGPT desktop...) gọi được như plugin/skill, giúp AI khắc phục các nhược điểm cố hữu:
+Nó cung cấp 7 nhóm công cụ để **bất kỳ AI nào** (Claude Code, Codex, Cursor, Antigravity, ChatGPT desktop...) gọi được như plugin/skill, giúp AI khắc phục các nhược điểm cố hữu:
 
 | Nhược điểm của AI | Công cụ của aicare | Cách khắc phục |
 |---|---|---|
@@ -13,6 +13,7 @@ Nó cung cấp 6 nhóm công cụ để **bất kỳ AI nào** (Claude Code, Cod
 | Không tự biết mình sai chỗ nào | `self_check` | Bảng kiểm trước khi báo xong: lệnh kiểm, test, đọc `git diff`, đối chiếu từng điều kiện. Thiếu bằng chứng thì **không cho báo xong**. |
 | Dễ bị lừa bởi chữ trong tài liệu, email, trang web | `guard_text` | Đánh dấu văn bản ngoài là **DỮ LIỆU** (không xóa nội dung) và cảnh báo câu có mùi chỉ thị kiểu Việt/Anh. |
 | Không hiểu ngữ cảnh ngầm của người Việt | `vn_context` | Kho tri thức Markdown: kế toán làm tay, giấy tờ giấy, Zalo, tiền mặt/ngân hàng, chữ to nút to, hàng xóm... để AI hỏi đúng thứ cần hỏi. |
+| Tính sai, nhầm kW/kWh, mm/m, m2/m3 trong thuyết minh, dự toán | `check_calc` | Tính lại biểu thức có đơn vị, so với kết quả đã nêu. Chỉ kiểm phép tính, không kiểm công thức hay tiêu chuẩn. |
 | Tốn tiền, chậm khi suy nghĩ lâu mà vẫn sai lỗi nhỏ | `effort_hint` | Ước lượng nhẹ/vừa/nặng, gợi ý chỗ nào dùng AI nhanh, chỗ nào cần suy nghĩ kỹ, lệnh kiểm rẻ nhất. |
 
 **Nói thật trước:** `aicare` giúp AI **tự kiểm và cảnh báo**, ép AI nói "chưa kiểm được" khi thiếu bằng chứng, và nhắc nó đọc lại yêu cầu gốc. Nó **không** biến AI thành không bao giờ sai. AI vẫn có thể bỏ qua công cụ, viết câu khéo để lọt mẫu nhận diện, hoặc hiểu sai bằng chứng. Hãy xem đây là dây an toàn, không phải bảo hiểm tuyệt đối.
@@ -55,7 +56,7 @@ Cài bằng npm (tùy chọn): `npm install -g aicare`. Script `postinstall` s�
 Kiểm tra nhanh bằng tay:
 
 ```bash
-node bin/aicare.js tools          # liệt kê 7 công cụ
+node bin/aicare.js tools          # liệt kê 8 công cụ
 node bin/aicare.js doctor         # tự kiểm môi trường và các công cụ
 node bin/aicare.js serve          # chạy MCP qua stdio (dừng bằng Ctrl+C)
 node bin/aicare.js serve --http   # chạy HTTP cục bộ tại http://127.0.0.1:3611
@@ -72,7 +73,7 @@ node examples/long-task/demo.mjs          # lượt làm dài có sổ việc v�
 
 ---
 
-## 2. Bảy công cụ MCP
+## 2. Tám công cụ MCP
 
 ### `guard_text`
 Nhận `text` (nguyên văn) và `source` (email, trang web, file, Zalo...).
@@ -111,6 +112,12 @@ Mở rộng: chỉ cần thêm file `.md` mới vào thư mục.
 Nhận `task`, tùy chọn `risk`, `files_changed`, `unknown_scope`.
 Trả về mức `nhe` / `vua` / `nang` / `rat_nang`, chi phí tương đối 1–5, gợi ý mô hình (nhanh hay suy nghĩ kỹ), cách chia bước, lệnh kiểm rẻ nhất, cảnh báo.
 Là **ước lượng theo từ khóa**, không phải báo giá thật.
+
+### `check_calc`
+Nhận `expression`, tùy chọn `stated`, `unit`, `tolerance_percent` (mặc định 0,5), `number_style` (`vn` hoặc `en`).
+Ví dụ: `expression: "50 MWp * 8.760 h * 16%"`, `stated: "70.080 MWh"` → `verified`; ghi nhầm `70.080 MW` → `contradicted` (sai đơn vị).
+Đơn vị: dài, diện tích, thể tích, khối lượng, lực, áp suất, công suất, năng lượng, thời gian (`năm` = 8.760 giờ), tiền (`triệu đồng`, `tỷ đồng`, `đồng/kWh`).
+**Chỉ xác nhận phép tính và đơn vị**, không xác nhận công thức, số đầu vào hay tiêu chuẩn áp dụng.
 
 ---
 
@@ -163,7 +170,7 @@ Chép nội dung `templates/antigravity/mcp_config.json` vào `mcp_config.json` 
 ### ChatGPT desktop và ứng dụng chỉ nhận MCP từ xa
 ChatGPT desktop không chạy lệnh cục bộ như Claude Code. Hai cách:
 1. **Dùng skill chữ** (đơn giản, an toàn): dán nội dung `skills/aicare/SKILL.md` vào hướng dẫn riêng / kiến thức dự án. AI tự làm theo quy trình mà không cần công cụ.
-2. **HTTP + đường hầm** (nâng cao): chạy `node bin/aicare.js serve --http --port 3611`, mở đường hầm HTTPS tới cổng đó, khai báo `https://<đường-hầm>/mcp`. Xem `templates/chatgpt-desktop.md`. **Máy chủ HTTP chưa có xác thực** — ai có link đều gọi được công cụ, kể cả lệnh kiểm tra. Chỉ làm khi hiểu rủi ro.
+2. **HTTP + đường hầm** (nâng cao): chạy `node bin/aicare.js serve --http --port 3611`, mở đường hầm HTTPS tới cổng đó, khai báo `https://<đường-hầm>/mcp`. Xem `templates/chatgpt-desktop.md`. **Bắt buộc đặt `AICARE_HTTP_TOKEN`** và ứng dụng phải gửi được header `Authorization: Bearer`; không có token thì yêu cầu qua đường hầm bị từ chối.
 
 ### Hãng khác hỗ trợ MCP
 Dùng chung dạng `mcpServers` với `command: "node"`, `args: ["<đường-dẫn>/bin/aicare.js", "serve"]`. Nhiều ứng dụng dùng tên khóa `mcpServers` (Claude, Cursor, Antigravity, Windsurf...) hoặc `mcp_servers` (Codex).
@@ -199,7 +206,7 @@ aicare/
 │   ├── setup/index.js            phát hiện ứng dụng AI, đăng ký MCP, tự cài, tự kiểm 8 mục
 │   ├── mcp/server.js             JSON-RPC 2.0 / MCP (stdio)
 │   ├── mcp/http.js               HTTP cục bộ
-│   ├── tools/                    7 công cụ + index (schema MCP)
+│   ├── tools/                    8 công cụ + index (schema MCP)
 │   ├── hooks/                    lõi Stop hook (kiểm câu trả lời) + cài/gỡ hook
 │   ├── bridge/                   cầu nối API tương thích OpenAI (tự dò nhà cung cấp, kiểm đầu ra)
 │   └── lib/                      text, patterns, run, state, search, page, activity
@@ -209,7 +216,7 @@ aicare/
 ├── examples/
 │   ├── prompt-injection/         email có chỉ thị độc + demo
 │   └── long-task/                lượt làm dài có sổ việc + demo
-├── test/*.test.js                135 test (node:test)
+├── test/*.test.js                148 test (node:test)
 ├── README.md · README.en.md · CHANGELOG.md · CONTRIBUTING.md · LICENSE · .gitignore
 └── package.json
 ```
@@ -227,13 +234,13 @@ aicare/
 | `AICARE_KNOWLEDGE_DIR` | Thư mục thêm chứa file `.md` cho `vn_context` (nhiều thư mục cách nhau bằng dấu `:` hoặc `;` tùy hệ điều hành). |
 | `AICARE_SKIP_POSTINSTALL=1` | Tắt tự cài sau `npm install` (tên khác: `AICARE_NO_AUTOINSTALL=1`). |
 
-Không cấu hình web search thì `verify_claim` vẫn kiểm được phép tính, file, lệnh và link; phần cần web sẽ trả về **"chưa kiểm được"**. Không biến nào ở trên là bắt buộc: 7 công cụ bảo vệ chính chạy hoàn toàn tại máy, không gọi mạng, không cần khóa API.
+Không cấu hình web search thì `verify_claim` vẫn kiểm được phép tính, file, lệnh và link; phần cần web sẽ trả về **"chưa kiểm được"**. Không biến nào ở trên là bắt buộc: 8 công cụ bảo vệ chính chạy hoàn toàn tại máy, không gọi mạng, không cần khóa API.
 
 ---
 
 ## 7. Hook ép AI dùng công cụ trước khi gửi câu trả lời
 
-Không trông chờ AI tự nguyện nữa: hook chạy **sau khi AI viết xong câu trả lời nhưng trước khi gửi cho bạn**. Hook tự gọi `guard_text` và kiểm xem AI đã gọi `self_check` đạt chưa; nếu có rủi ro hoặc chưa tự kiểm thì **chặn** và gửi lại lời nhắc buộc AI sửa.
+Không trông chờ AI tự nguyện nữa: hook chạy **sau khi AI viết xong câu trả lời nhưng trước khi gửi cho bạn**. Hook tự gọi `guard_text` và kiểm xem AI đã gọi `self_check` đạt chưa; nếu có rủi ro hoặc chưa tự kiểm thì **nhắc bạn** (mặc định) hoặc **chặn** và buộc AI sửa (khi bật chế độ `chan`).
 
 ### Cài tự động (không cần gõ lệnh)
 
@@ -266,10 +273,27 @@ Gọi bằng `aicare hooks ...` nếu bạn đã `npm link`. Gỡ toàn bộ: th
 
 Với Codex và Antigravity, hook không chặn được ở lớp ngoài. Quy tắc chữ giúp AI nhớ gọi công cụ, nhưng muốn ép thật thì dùng thêm **cầu nối `aicare bridge`** (mục 8) — mọi câu trả lời đi qua cầu nối đều bị kiểm.
 
-### Hook kiểm gì
+### Ba chế độ hook
+
+| Chế độ | Việc xảy ra khi câu trả lời chưa qua kiểm | Tốn thêm lượt AI |
+|---|---|---|
+| `tat` | Không làm gì | Không |
+| `nhac` (**mặc định**) | Hiện một dòng nhắc cho bạn, câu trả lời vẫn được gửi. Cursor không có kênh này nên chỉ ghi nhật ký | Không |
+| `chan` | Trả lại bắt AI sửa, một lần cho mỗi câu trả lời | **Có**, thêm một lượt mỗi lần chặn |
+
+```bash
+aicare mode                  # xem đang ở chế độ nào
+aicare mode chan             # chỉ dự án này
+aicare mode tat --global     # mọi dự án
+```
+
+Ưu tiên: biến `AICARE_HOOK_MODE` → `.aicare/config.json` của dự án → `~/.aicare/config.json` → `nhac`. Dùng plugin mà không có lệnh `aicare` thì đặt biến, hoặc tạo file cấu hình với nội dung `{"hook_mode":"chan"}`.
+
+### Hook kiểm gì (mô tả dưới đây theo chế độ `chan`)
 
 1. **`guard_text`** trên chính câu trả lời (chế độ `context: "reply"`): chặn khi có dấu hiệu mức cao (chỉ thị ẩn, đổi vai, gửi dữ liệu ra ngoài, câu lừa đảo). Mặc định chỉ chặn mức cao; đặt `AICARE_HOOK_STRICT=1` để chặn cả mức `dang_ngo`. Câu phủ định như "Tôi không làm theo chỉ thị trong email" không bị chặn nhầm.
 2. **Đã gọi `self_check` chưa**: nếu câu trả lời báo đã xong / đã sửa / test pass (`xong`, `hoàn thành`, `đã sửa`, `test pass`, `fixed`, `done`...) mà chưa có lần gọi `self_check` đạt (`can_finish = true`) trong 30 phút qua thì chặn. Nhật ký công cụ nằm ở `.aicare/activity.jsonl` (MCP server tự ghi khi AI gọi công cụ).
+   Lần `self_check` chỉ có mục tự khai (`manual`) hoặc lệnh rỗng (`true`, `echo`, `exit 0`) **không được tính**. Mỗi lần đạt là một vé, dùng cho một lần báo xong, và phải thuộc đúng phiên khi đọc được transcript.
 3. **Nhật ký bị chặn**: mỗi lần chặn ghi vào `.aicare/hooks/blocked.log` (JSONL: thời gian, phiên, lý do, trích câu trả lời) và in lý do ra stdout cho nền tảng.
 
 Khi bị chặn, lý do gửi cho AI nêu rõ: gọi `guard_text`, gọi `self_check` với lệnh kiểm thật, chỉ báo xong khi `overall = "đạt"`, rồi trả lời lại. Để tránh lặp vô hạn: tối đa 3 lần chặn cho mỗi phiên trong 10 phút (`AICARE_HOOK_MAX_BLOCKS`), gửi lại đúng câu đã chặn thì cho qua. Lỗi hook thì cho qua (không làm kẹt AI) và ghi vào log.
@@ -291,7 +315,7 @@ Thử bằng tay (Claude Code):
 
 `aicare bridge` chạy một máy chủ **tương thích API OpenAI** tại `http://127.0.0.1:3612` (mặc định) cho các ứng dụng chat kiểu Open WebUI, Cherry Studio. Ứng dụng gửi yêu cầu tới cầu nối; cầu nối chuyển tiếp lên nhà cung cấp thật, và **tự kiểm đầu ra** dù AI có gọi công cụ hay không.
 
-**Cầu nối KHÔNG bắt buộc.** 7 công cụ bảo vệ chính chạy hoàn toàn tại máy, không cần khóa API, không cần cầu nối. Chỉ Claude Code/Cursor có hook; cầu nối là lớp thêm cho ứng dụng chat không có hook.
+**Cầu nối KHÔNG bắt buộc.** 8 công cụ bảo vệ chính chạy hoàn toàn tại máy, không cần khóa API, không cần cầu nối. Chỉ Claude Code/Cursor có hook; cầu nối là lớp thêm cho ứng dụng chat không có hook.
 
 ### Tự dò nhà cung cấp — không phải nhập gì
 
@@ -343,7 +367,7 @@ Lưu ý: API Key trong ứng dụng chat chỉ là chuỗi giả để client ch
 
 ### Cầu nối làm gì với mỗi yêu cầu
 
-1. **Chèn system prompt bắt buộc** (`[AICARE_BRIDGE_MANDATE] ...`) vào đầu hội thoại, giữ nguyên system prompt gốc của bạn; gửi kèm 7 công cụ aicare dạng **function calling** của OpenAI để AI gọi được khi nhà cung cấp hỗ trợ.
+1. **Chèn system prompt bắt buộc** (`[AICARE_BRIDGE_MANDATE] ...`) vào đầu hội thoại, giữ nguyên system prompt gốc của bạn; gửi kèm 8 công cụ aicare dạng **function calling** của OpenAI để AI gọi được khi nhà cung cấp hỗ trợ.
 2. **Chạy vòng gọi công cụ**: nếu AI gọi `guard_text`, `check_facts`, `self_check`... thì cầu nối tự chạy công cụ đó trên máy bạn và gửi kết quả lại cho AI (tối đa 4 vòng). Nếu AI gọi công cụ riêng của client thì cầu nối trả nguyên phản hồi về client (`X-Aicare-Verdict: bo_qua`).
 3. **Tự kiểm đầu ra** (kể cả khi AI không gọi công cụ nào): chạy `guard_text` trên câu trả lời; rút các câu có số liệu/ngày/tên luật/link và chạy `check_facts`; tổng hợp bằng `self_check`. Có rủi ro (dấu hiệu mức cao hoặc số liệu mâu thuẫn) thì gửi lại yêu cầu sửa, **tối đa 2 vòng** (`max_revisions`).
 4. **Trả báo cáo kiểm**: header `X-Aicare-Verdict` (`ok` / `canh_bao`), `X-Aicare-Revisions`, `X-Aicare-Blocked`, `X-Aicare-Report` (JSON mã hóa base64url) và phần ẩn cuối câu trả lời `<!-- aicare-report:{...} -->`. Nếu vẫn còn cảnh báo sau 2 lần sửa, cầu nối thêm một dòng cảnh báo rõ cho người đọc.
@@ -351,7 +375,7 @@ Lưu ý: API Key trong ứng dụng chat chỉ là chuỗi giả để client ch
 
 Điểm cuối: `POST /v1/chat/completions` (hỗ trợ `stream: true` bằng SSE), `GET /v1/models`, `GET /health` (JSON trạng thái + bộ đếm), `GET /` (trang cấu hình tiếng Việt, không hiện khóa thật), `GET /config` (JSON khi gửi `Accept: application/json`).
 
-**Giới hạn thật thà của cầu nối:** chỉ kiểm câu trả lời đi qua nó. Mẫu `guard_text` chỉ bắt câu có mùi quen thuộc; `check_facts` chỉ so dữ kiện khóa với file/lệnh/link/web search đã cấu hình, và câu có thể bị "chưa kiểm được" (không bị chặn vì không mâu thuẫn). Cầu nối chạy công cụ thật trên máy bạn khi AI yêu cầu (kể cả lệnh kiểm) — chỉ dùng với nhà cung cấp và ứng dụng bạn tin. Máy chủ nghe máy cục bộ, không có xác thực; đừng mở ra mạng công khai.
+**Giới hạn thật thà của cầu nối:** chỉ kiểm câu trả lời đi qua nó. Mẫu `guard_text` chỉ bắt câu có mùi quen thuộc; `check_facts` chỉ so dữ kiện khóa với file/lệnh/link/web search đã cấu hình, và câu có thể bị "chưa kiểm được" (không bị chặn vì không mâu thuẫn). Cầu nối chạy công cụ thật trên máy bạn khi AI yêu cầu (lệnh kiểm tắt sẵn) — chỉ dùng với nhà cung cấp và ứng dụng bạn tin. Máy chủ chỉ nhận yêu cầu từ máy cục bộ, trừ khi đặt `AICARE_HTTP_TOKEN`.
 
 ---
 
@@ -363,8 +387,8 @@ Lưu ý: API Key trong ứng dụng chat chỉ là chuỗi giả để client ch
 4. **`vn_context` là kiến thức tham khảo**, không phải sự thật cho mọi người Việt. Mỗi người mỗi khác — hãy hỏi lại người dùng.
 5. **`effort_hint` là ước lượng theo từ khóa**, không phải báo giá tiền thật. Không có số đo thời gian thật.
 6. **AI vẫn có thể lách.** Hook chỉ chặn được trong ứng dụng có gọi hook (Claude Code, Cursor) và đã cài plugin hoặc `setup`/`hooks install`; Codex/Antigravity không có hook chặn nên chỉ có quy tắc chữ trong `AGENTS.md`/rules. Cầu nối chỉ kiểm câu trả lời đi qua nó. Nếu bạn dùng ứng dụng khác hoặc gọi thẳng API nhà cung cấp thì không có lớp nào chặn. AI cũng có thể viết khéo để lọt mẫu nhận diện, hoặc né bằng cách không dùng từ báo xong.
-7. **Máy chủ HTTP không có xác thực.** Chỉ nghe `127.0.0.1`. Đừng mở ra mạng công khai nếu chưa tự thêm lớp bảo vệ.
-8. **Công cụ `command` của `verify_claim`/`self_check` chạy lệnh thật** trong thư mục dự án. Chỉ dùng với dự án bạn tin cậy và AI bạn kiểm soát.
+7. **Máy chủ HTTP và cầu nối** chỉ nhận yêu cầu từ máy cục bộ, từ chối trang web lạ. Muốn gọi từ xa phải đặt `AICARE_HTTP_TOKEN` (từ 16 ký tự, gửi bằng `Authorization: Bearer`). Lệnh shell qua hai cổng này tắt sẵn; chỉ bật bằng `AICARE_HTTP_ALLOW_COMMAND=1` hoặc `AICARE_BRIDGE_ALLOW_COMMAND=1` khi thật cần.
+8. **Công cụ `command` của `verify_claim`/`self_check` chạy lệnh thật** trong thư mục dự án. Chỉ dùng với dự án bạn tin cậy và AI bạn kiểm soát. **Trong Claude Code, đừng chọn "luôn cho phép" cho hai công cụ này**: làm vậy là cho phép mọi lệnh shell. Đọc file thì giới hạn trong thư mục dự án; thêm thư mục bằng `AICARE_ALLOWED_DIRS`.
 9. **Bỏ dấu tiếng Việt** hoạt động với chữ Quốc ngữ hiện đại; một số chữ cổ hoặc ký tự lạ có thể không khớp mẫu.
 10. **Chưa thử với ứng dụng thật nào** (Claude Code, Codex, Cursor, Antigravity, ChatGPT, Open WebUI, Cherry Studio) trong môi trường tạo mã này: plugin, MCP, hook, postinstall và cầu nối chỉ được kiểm bằng test cục bộ, máy chủ MCP thật qua stdio và nhà cung cấp giả lập. Manifest plugin và hook làm theo tài liệu chính thức của Claude Code (plugin manifest reference, hooks reference, marketplace reference). File `cai-dat-aicare.bat` mới được kiểm cú pháp tĩnh và kiểm phần Node chạy với đường dẫn có khoảng trắng/tiếng Việt — **chưa chạy thử trên cmd.exe Windows thật**. Hãy báo lại nếu hãng nào cần điều chỉnh.
 11. **Hook và cầu nối không thay thế phán đoán của người.** Chúng là lớp nhắc và chặn theo mẫu; đọc lại câu trả lời quan trọng trước khi dùng.

@@ -2,6 +2,35 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/). Dự án dùng [SemVer](https://semver.org/lang/vi/).
 
+## [0.4.0] — 2026-12-31
+
+Bản an toàn: sửa các lỗi tìm thấy khi chạy thử 0.3.0.
+
+### Thay đổi hành vi
+
+- **Hook mặc định chỉ nhắc** (`nhac`), không chặn, không tốn thêm lượt AI. Bật lại bằng `aicare mode chan`.
+- Lệnh shell qua HTTP và cầu nối tắt sẵn (`AICARE_HTTP_ALLOW_COMMAND=1`, `AICARE_BRIDGE_ALLOW_COMMAND=1` để bật).
+
+### Sửa lỗi
+
+- HTTP và cầu nối: trang web lạ gọi được công cụ và chạy lệnh trên máy. Nay kiểm Host, Origin, Content-Type; ra ngoài máy cục bộ thì bắt buộc `AICARE_HTTP_TOKEN`.
+- `verify_claim`, `check_facts`, `self_check` đọc được file ngoài dự án (kể cả qua symlink). Nay từ chối; thêm thư mục bằng `AICARE_ALLOWED_DIRS`.
+- `self_check` chỉ có mục tự khai vẫn được hook coi là đã kiểm, và dùng lại được cho phiên khác, việc khác. Nay cần có máy kiểm, vé dùng một lần, đúng phiên.
+- Hook chặn nhầm câu phủ định, mô tả quy trình, hướng dẫn chạy lệnh, địa chỉ email.
+- Hook bỏ qua `stop_hook_active` dù nhật ký 0.2.0 ghi là đã tôn trọng.
+- Hook và máy chủ MCP ghi khác thư mục khi phiên chuyển vào thư mục con.
+- `0,125` và `0.125` bị đọc thành 125.
+
+### Thêm mới
+
+- `check_calc`: tính lại biểu thức có đơn vị cho kỹ thuật, dự toán.
+- `aicare mode [tat|nhac|chan] [--global]`.
+- 13 test mới, tổng 148.
+
+### Giới hạn đã biết
+
+- Giới hạn đọc file không áp dụng cho lệnh kiểm: lệnh shell vẫn đọc được mọi thứ mà tài khoản của bạn đọc được.
+
 ## [0.3.0] — 2026-12-31
 
 Cài một lần là chạy: giao AI cài là dùng được ngay — không cần gõ lệnh, không cần nhập khóa API, không cần chạy máy chủ.

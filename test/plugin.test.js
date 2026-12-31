@@ -117,7 +117,7 @@ test("plugin chạy thật: lệnh hook trong hooks.json chặn câu trả lời
   const args = handler.args.map(substRoot);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "aicare-plugin-hook-"));
   const input = JSON.stringify({ session_id: "plugin-1", hook_event_name: "Stop", last_assistant_message: RISKY });
-  const r = spawnSync(handler.command, args, { cwd, input, encoding: "utf8", env: { ...process.env, CLAUDE_PROJECT_DIR: cwd } });
+  const r = spawnSync(handler.command, args, { cwd, input, encoding: "utf8", env: { ...process.env, AICARE_HOOK_MODE: "chan", CLAUDE_PROJECT_DIR: cwd } });
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout.trim());
   assert.equal(out.decision, "block");
@@ -125,7 +125,7 @@ test("plugin chạy thật: lệnh hook trong hooks.json chặn câu trả lời
   assert.ok(fs.existsSync(path.join(cwd, ".aicare", "hooks", "blocked.log")), "hook phải ghi log vào dự án hiện tại");
 });
 
-test("plugin chạy thật: máy chủ MCP trong .mcp.json trả 7 công cụ và gọi được guard_text", () => {
+test("plugin chạy thật: máy chủ MCP trong .mcp.json trả 8 công cụ và gọi được guard_text", () => {
   const srv = mcp.mcpServers.aicare;
   const args = srv.args.map(substRoot);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "aicare-plugin-mcp-"));
@@ -140,7 +140,7 @@ test("plugin chạy thật: máy chủ MCP trong .mcp.json trả 7 công cụ v�
   const init = responses.find((x) => x.id === 1);
   assert.equal(init.result.serverInfo.name, "aicare");
   const tools = responses.find((x) => x.id === 2).result.tools;
-  assert.equal(tools.length, 7);
+  assert.equal(tools.length, 8);
   const names = tools.map((t) => t.name);
   for (const n of ["guard_text", "verify_claim", "check_facts", "task_state", "self_check", "vn_context", "effort_hint"]) {
     assert.ok(names.includes(n), `thiếu công cụ ${n}`);

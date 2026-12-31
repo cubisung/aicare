@@ -6,6 +6,7 @@ import { taskState } from "./task_state.js";
 import { selfCheck } from "./self_check.js";
 import { vnContext } from "./vn_context.js";
 import { effortHint } from "./effort_hint.js";
+import { checkCalc } from "./check_calc.js";
 import { logActivity } from "../lib/activity.js";
 
 export const TOOLS = [
@@ -145,6 +146,24 @@ export const TOOLS = [
       required: ["task"]
     },
     handler: (args) => effortHint(args)
+  },
+  {
+    name: "check_calc",
+    title: "Tính lại phép tính có đơn vị",
+    description:
+      "Tính lại biểu thức kỹ thuật/dự toán CÓ ĐƠN VỊ rồi so với kết quả đã nêu; bắt lỗi tính sai, nhầm kW/kWh, mm/m, m2/m3. Ví dụ expression '50 MWp * 1.400 h', stated '70.000 MWh'. Số viết kiểu Việt Nam (1.200,5). Chỉ kiểm phép tính, không kiểm công thức hay tiêu chuẩn. Gọi trước khi đưa kết quả tính vào báo cáo, thuyết minh, dự toán.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        expression: { type: "string", description: "Biểu thức: + - * / ^ ( ), %, kèm đơn vị như mm, m2, m3, kg, tấn, kN, kN/m2, MPa, kWp, MWh, h, ngày, năm, triệu đồng, đồng/kWh." },
+        stated: { type: "string", description: "Kết quả đã nêu, kèm đơn vị. Bỏ trống thì chỉ tính." },
+        unit: { type: "string", description: "Đơn vị muốn xem kết quả (tùy chọn)." },
+        tolerance_percent: { type: "number", description: "Sai lệch cho phép theo %, mặc định 0,5." },
+        number_style: { type: "string", enum: ["vn", "en"], description: "Kiểu viết số: vn 1.200,5 (mặc định) hoặc en 1,200.5." }
+      },
+      required: ["expression"]
+    },
+    handler: (args) => checkCalc(args)
   }
 ];
 
@@ -165,6 +184,8 @@ export async function callTool(name, args = {}, ctx = {}) {
     if (name === "self_check") {
       ev.can_finish = result?.can_finish === true;
       ev.overall = result?.overall;
+      ev.evidence_level = result?.evidence_level;
+      ev.ticket = result?.ticket;
     }
     logActivity(ctx.cwd, ev);
   }

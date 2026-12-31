@@ -18,6 +18,7 @@ import {
 } from "./review.js";
 import { appendJsonl } from "../lib/activity.js";
 import { escapeHtml } from "../lib/text.js";
+import { rejectRequest } from "../lib/http_guard.js";
 
 const MAX_BODY = 4 * 1024 * 1024;
 const MAX_TOOL_ROUNDS = 4;
@@ -198,7 +199,7 @@ export function createBridgeServer(ctx = {}) {
         let result;
         let isError = false;
         try {
-          result = await callTool(name, args, { cwd, env });
+          result = await callTool(name, args, { cwd, env, allowCommand: String(env.AICARE_BRIDGE_ALLOW_COMMAND || "") === "1" });
         } catch (e) {
           result = { error: String(e?.message || e) };
           isError = true;
@@ -369,6 +370,8 @@ Model: chọn model bạn đã cấu hình (${escapeHtml(config.model || "hoặc
 
   const server = http.createServer(async (req, res) => {
     try {
+      const denied = rejectRequest(req, env);
+      if (denied) return sendJson(res, denied.status, { error: { message: denied.message, type: "aicare_denied" } });
       const url = new URL(req.url || "/", "http://localhost");
       const p = url.pathname;
 

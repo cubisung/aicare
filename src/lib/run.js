@@ -2,6 +2,8 @@
 
 import { spawn } from "node:child_process";
 
+export const COMMAND_OFF = "Lệnh kiểm bị tắt trên cổng HTTP/cầu nối (bật bằng AICARE_HTTP_ALLOW_COMMAND=1 hoặc AICARE_BRIDGE_ALLOW_COMMAND=1).";
+
 /**
  * @param {string|string[]} command Chuỗi lệnh (chạy qua sh) hoặc mảng [lệnh, ...tham số].
  * @param {{cwd?: string, timeoutMs?: number, env?: object, maxOutput?: number}} opts
