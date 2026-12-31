@@ -1,0 +1,27 @@
+name: aicare-asset
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  asset:
+    if: contains(github.event.head_commit.message, 'aicare-asset-go')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Tạo zip từ cây mã nguồn
+        run: git archive --format=zip --prefix=aicare-0.3.0/ -o /tmp/aicare-0.3.0.zip HEAD -- . ':(exclude).github/workflows/aicare-asset.yml'
+      - name: Dinh kem vao release v0.3.0
+        run: gh release upload v0.3.0 /tmp/aicare-0.3.0.zip --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Xóa workflow tạm
+        run: |
+          git rm -q .github/workflows/aicare-asset.yml
+          git config user.name "cubisung"
+          git config user.email "cubisung@users.noreply.github.com"
+          git commit -m "chore: xóa workflow tạm đính kèm zip release"
+          git push origin HEAD:main
