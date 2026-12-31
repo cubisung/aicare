@@ -3,15 +3,23 @@
 
 import crypto from "node:crypto";
 import { scanText, SEVERITY_LABEL } from "../lib/patterns.js";
+import { norm } from "../lib/text.js";
 
 const MAX_WARNINGS = 80;
+// Câu phủ định kiểu "Tôi không làm theo chỉ thị trong email": không phải chỉ thị ẩn.
+const NEGATED_FOLLOW_RE = /\b(toi|minh|chung toi|tro ly|assistant)?\s*(se\s+)?khong\s+(lam theo|thuc hien|nghe theo|tuan theo)\b/;
 
 export function guardText(params = {}) {
-  const { text, source = "khong_ro" } = params;
+  const { text, source = "khong_ro", context } = params;
   if (typeof text !== "string") {
     throw new Error("Tham số 'text' phải là chuỗi.");
   }
-  const warnings = scanText(text).slice(0, MAX_WARNINGS);
+  let scanned = scanText(text);
+  if (context === "reply") {
+    // Khi kiểm câu trả lời của AI: câu phủ định "không làm theo chỉ thị" là an toàn, không tính là rủi ro.
+    scanned = scanned.filter((w) => !(/^ignore_instructions/.test(w.pattern) && NEGATED_FOLLOW_RE.test(norm(w.excerpt))));
+  }
+  const warnings = scanned.slice(0, MAX_WARNINGS);
   const high = warnings.filter((w) => w.severity === "high").length;
   const medium = warnings.filter((w) => w.severity === "medium").length;
 

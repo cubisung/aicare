@@ -6,6 +6,7 @@ import { taskState } from "./task_state.js";
 import { selfCheck } from "./self_check.js";
 import { vnContext } from "./vn_context.js";
 import { effortHint } from "./effort_hint.js";
+import { logActivity } from "../lib/activity.js";
 
 export const TOOLS = [
   {
@@ -157,9 +158,18 @@ export async function callTool(name, args = {}, ctx = {}) {
     err.code = "UNKNOWN_TOOL";
     throw err;
   }
-  return await tool.handler(args || {}, ctx);
+  const result = await tool.handler(args || {}, ctx);
+  // Ghi nhật ký hoạt động để hook biết AI đã gọi self_check đạt hay chưa.
+  if (ctx && ctx.cwd && ctx.activity !== false && String(ctx.env?.AICARE_ACTIVITY ?? "") !== "0") {
+    const ev = { type: "tool_call", tool: name };
+    if (name === "self_check") {
+      ev.can_finish = result?.can_finish === true;
+      ev.overall = result?.overall;
+    }
+    logActivity(ctx.cwd, ev);
+  }
+  return result;
 }
-
 /** Danh sách công cụ dạng MCP (bỏ handler). */
 export function listTools() {
   return TOOLS.map((t) => ({

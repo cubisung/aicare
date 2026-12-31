@@ -22,10 +22,20 @@ Requires Node.js >= 18.17. No `npm install` needed.
 
 ```bash
 node bin/aicare.js doctor
-node --test          # 72 tests
+node --test          # 106 tests
 node bin/aicare.js serve            # MCP over stdio
 node bin/aicare.js serve --http     # local HTTP on 127.0.0.1:3611
 ```
+
+## Force the AI to use the tools (hook + API bridge)
+
+- **`aicare hooks install [--platform claude|cursor|codex|antigravity|all] [--global]`**, `aicare hooks status`, `aicare hooks uninstall`.
+  - Claude Code: installs an official **Stop hook** in `.claude/settings.json` that checks the reply with `guard_text` and checks that `self_check` passed; risky or unverified "done" replies are **blocked** with a Vietnamese reason and logged to `.aicare/hooks/blocked.log`.
+  - Cursor: installs a `stop` hook in `.cursor/hooks.json` (`followup_message`).
+  - Codex / Antigravity: no blocking hook exists (documented honestly); installs mandatory rules into `AGENTS.md` / `.agent/rules/aicare.md`. Use the bridge for real enforcement.
+- **`aicare bridge`**: local OpenAI-compatible server on `http://127.0.0.1:3612` for Open WebUI, Cherry Studio or any chat client. Configure with env vars (`AICARE_BRIDGE_PROVIDER=openai|deepseek|gemini|groq|openrouter|ollama|custom`, `AICARE_BRIDGE_API_KEY`, `AICARE_BRIDGE_MODEL`, `AICARE_BRIDGE_BASE_URL`) or `.aicare/bridge.json`; no key is stored in the repo and bad keys are rejected. It injects a mandatory system prompt, exposes the 7 tools as OpenAI function calling, runs tool calls, reviews every answer with `guard_text` / `check_facts` / `self_check`, asks the model to revise up to 2 times, returns an `X-Aicare-Report` header plus a hidden `<!-- aicare-report:... -->` block, logs to `.aicare/bridge.log`, and serves `/health` and a Vietnamese config page at `/`.
+
+Test with `node bin/aicare.js bridge --check`. Never expose the bridge or HTTP MCP server to a public network: they have no authentication.
 
 ## Configure your AI
 
@@ -41,7 +51,7 @@ Optional web search: set `AICARE_SEARCH_PROVIDER` (`brave`, `tavily`, `searxng` 
 
 ## Honest limits
 
-`aicare` helps an AI check itself and warn. It does not make an AI infallible. Pattern matching can miss clever injections and can flag harmless text. `verify_claim` is only as strong as the evidence it can reach; "unverified" does not mean "false". Completion criteria matching in `task_state` / `self_check` is keyword-based. HTTP mode has no auth and should stay on localhost. The MCP protocol was tested locally (stdio + HTTP), not against each vendor app.
+`aicare` helps an AI check itself and warn. It does not make an AI infallible. Pattern matching can miss clever injections and can flag harmless text. `verify_claim` is only as strong as the evidence it can reach; "unverified" does not mean "false". Completion criteria matching in `task_state` / `self_check` is keyword-based. HTTP mode and the bridge have no auth and should stay on localhost. The MCP protocol, the hooks and the bridge were tested locally (stdio, HTTP, fake upstream), not against real vendor apps or live provider keys. An AI can still bypass the hook by using an app that does not run hooks, or bypass the bridge by calling the provider directly.
 
 ## Examples
 

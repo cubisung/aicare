@@ -1,6 +1,7 @@
-// Giao diện dòng lệnh của aicare: doctor, serve, tools, state, page, help.
+// Giao diện dòng lệnh của aicare: doctor, serve, tools, state, page, hooks, hook, bridge, help.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { listTools, callTool } from "./tools/index.js";
@@ -12,6 +13,10 @@ import { runCommand } from "./lib/run.js";
 import { renderStatePage } from "./lib/page.js";
 import { startStdio, SERVER_VERSION } from "./mcp/server.js";
 import { createHttpServer } from "./mcp/http.js";
+import { runStopHook, logHookError } from "./hooks/core.js";
+import { installHooks, uninstallHooks, hooksStatus, PLATFORMS, PLATFORM_LABEL } from "./hooks/install.js";
+import { resolveBridgeConfig, PROVIDERS, redactKey, bridgeHelp } from "./bridge/config.js";
+import { createBridgeServer } from "./bridge/server.js";
 
 const BIN = fileURLToPath(new URL("../bin/aicare.js", import.meta.url));
 
@@ -25,6 +30,13 @@ Cách dùng:
   aicare tools              Liệt kê công cụ MCP
   aicare state [--json]     Xem sổ việc .aicare/state.json trong thư mục hiện tại
   aicare page               Tạo trang HTML .aicare/state.html để xem sổ việc
+  aicare hooks install      Cài hook chặn câu trả lời rủi ro (mặc định Claude Code; --platform cursor|codex|antigravity|all)
+        [--platform claude] [--global]   (--global: cài cho cả máy, vào thư mục người dùng)
+  aicare hooks status       Kiểm tra đã cài hook / quy tắc hay chưa
+  aicare hooks uninstall    Gỡ hook / quy tắc của aicare (giữ nguyên cấu hình khác)
+  aicare bridge             Chạy cầu nối API tương thích OpenAI tại http://127.0.0.1:3612 (cho Open WebUI, Cherry Studio...)
+        [--port 3612] [--host 127.0.0.1] [--config file] [--check]
+  aicare hook stop          (nội bộ) Hook Stop chạy bằng stdin JSON từ Claude Code / Cursor
   aicare help               Hiện trợ giúp này
   aicare version            In phiên bản
 
@@ -32,6 +44,17 @@ Biến môi trường (tùy chọn):
   AICARE_SEARCH_PROVIDER=brave|tavily|searxng + AICARE_SEARCH_KEY / AICARE_SEARCH_URL
   AICARE_SEARCH_URL=https://...?...{query}... (+ AICARE_SEARCH_HEADER, AICARE_SEARCH_KEY)
   AICARE_KNOWLEDGE_DIR=/thu-muc/them   (thêm file .md vào kho vn_context)
+
+Hook:
+  AICARE_HOOK_STRICT=1                 Chặn cả câu trả lời mức 'dang_ngo' (mặc định chỉ chặn mức cao)
+  AICARE_HOOK_MAX_BLOCKS=3             Số lần chặn tối đa cho một phiên trong 10 phút
+  AICARE_HOOK_SELFCHECK_MAX_AGE_MIN=30 Thời hạn coi là 'vừa gọi self_check'
+
+Cầu nối (chọn một nhà cung cấp):
+  AICARE_BRIDGE_PROVIDER=openai|deepseek|gemini|groq|openrouter|ollama|custom
+  AICARE_BRIDGE_API_KEY=<khóa của bạn>   AICARE_BRIDGE_MODEL=<tên model>
+  AICARE_BRIDGE_BASE_URL=<địa chỉ>       AICARE_BRIDGE_MAX_REVISIONS=2
+  File cấu hình: .aicare/bridge.json (hoặc ~/.aicare/bridge.json)
 `;
 
 function parseFlags(args) {
@@ -240,6 +263,187 @@ function cmdPage(ctx) {
   return 0;
 }
 
+function resolveHome(env) {
+  return env?.AICARE_HOME || env?.HOME || env?.USERPROFILE || os.homedir();
+}
+
+function parsePlatforms(flags) {
+  const raw = typeof flags.platform === "string" ? flags.platform : "claude";
+  const out = [];
+  for (const part of raw.split(",")) {
+    let p = part.trim().toLowerCase();
+    if (!p) continue;
+    if (p === "claude-code" || p === "claudecode") p = "claude";
+    if (p === "all") {
+      for (const x of PLATFORMS) if (!out.includes(x)) out.push(x);
+      continue;
+    }
+    if (!PLATFORMS.includes(p)) {
+      return { error: `Nền tảng không hỗ trợ: "${part.trim()}". Chọn: ${PLATFORMS.join(", ")}, all.` };
+    }
+    if (!out.includes(p)) out.push(p);
+  }
+  if (!out.length) out.push("claude");
+  return { platforms: out };
+}
+
+function cmdHooks(sub, flags, ctx) {
+  const parsed = parsePlatforms(flags);
+  if (parsed.error) {
+    ctx.stderr.write(parsed.error + "\n");
+    return 2;
+  }
+  const platforms = parsed.platforms;
+  const opts = { platforms, cwd: ctx.cwd, homeDir: resolveHome(ctx.env), global: !!flags.global, binPath: BIN };
+  const action = sub || "status";
+
+  if (action === "install") {
+    const results = installHooks(opts);
+    const where = flags.global ? "toàn máy (thư mục người dùng)" : ctx.cwd;
+    ctx.stdout.write(`Đã cài aicare hooks vào: ${where}\n\n`);
+    for (const r of results) {
+      ctx.stdout.write(`• ${PLATFORM_LABEL[r.platform]} (${r.platform})\n`);
+      for (const f of r.files) ctx.stdout.write(`  - ghi: ${f}\n`);
+      ctx.stdout.write(`  - ${r.hook ? "đã bật hook chặn trước khi AI kết thúc câu trả lời" : "không có hook chặn; đã thêm quy tắc bắt buộc"}\n`);
+      ctx.stdout.write(`  - ${r.note}\n`);
+    }
+    ctx.stdout.write("\nKiểm tra: aicare hooks status\nGỡ ra: aicare hooks uninstall" + (flags.global ? " --global" : "") + "\n");
+    return 0;
+  }
+
+  if (action === "uninstall") {
+    const results = uninstallHooks(opts);
+    ctx.stdout.write("Gỡ aicare hooks / quy tắc:\n\n");
+    for (const r of results) {
+      const label = PLATFORM_LABEL[r.platform];
+      if (!r.removed) {
+        ctx.stdout.write(`• ${label}: không có gì của aicare để gỡ.\n`);
+      } else {
+        ctx.stdout.write(`• ${label}: đã gỡ${r.hook_removed ? " hook" : ""} (${r.files.join(", ")})\n`);
+      }
+    }
+    return 0;
+  }
+
+  if (action === "status") {
+    const st = hooksStatus(opts);
+    ctx.stdout.write("Trạng thái aicare hooks:\n\n");
+    for (const platform of platforms) {
+      const s = st[platform];
+      const mark = s.installed ? "✓" : "–";
+      ctx.stdout.write(`${mark} ${PLATFORM_LABEL[platform]} (${platform}): ${s.installed ? "đã cài" : "chưa cài"} — hook: ${s.hook ? "có" : s.hook_supported ? "chưa" : "không hỗ trợ"}, quy tắc: ${s.rules ? "có" : "chưa"}\n`);
+      for (const f of s.files) ctx.stdout.write(`    file: ${f}\n`);
+      ctx.stdout.write(`    ${s.note}\n`);
+    }
+    return 0;
+  }
+
+  ctx.stderr.write(`Lệnh con không hợp lệ: "${action}". Dùng: install | status | uninstall.\n`);
+  return 2;
+}
+
+async function readStdin(stream) {
+  if (!stream || stream.readableEnded) return "";
+  return await new Promise((resolve) => {
+    let buf = "";
+    const done = () => resolve(buf);
+    try {
+      stream.setEncoding?.("utf8");
+    } catch {
+      /* bỏ qua */
+    }
+    stream.on("data", (c) => (buf += c));
+    stream.on("end", done);
+    stream.on("close", done);
+    stream.on("error", done);
+  });
+}
+
+async function cmdHookStop(flags, ctx) {
+  const platform = typeof flags.platform === "string" ? flags.platform.toLowerCase() : "claude";
+  let input = {};
+  try {
+    const raw = await readStdin(ctx.stdin);
+    if (raw && raw.trim()) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) input = parsed;
+    }
+  } catch {
+    input = {};
+  }
+  try {
+    const res = runStopHook({ input, cwd: typeof input.cwd === "string" && input.cwd ? input.cwd : ctx.cwd, env: ctx.env, platform });
+    if (res.output) ctx.stdout.write(JSON.stringify(res.output) + "\n");
+    return 0;
+  } catch (e) {
+    // Hook hỏng thì không chặn AI (tránh kẹt), nhưng ghi log để gỡ lỗi.
+    try {
+      logHookError(ctx.cwd, `hook stop lỗi: ${e?.message || e}`);
+    } catch {
+      /* bỏ qua */
+    }
+    ctx.stderr.write(`aicare hook stop lỗi (cho qua): ${e?.message || e}\n`);
+    return 0;
+  }
+}
+
+async function cmdBridge(flags, ctx) {
+  const resolved = resolveBridgeConfig({
+    cwd: ctx.cwd,
+    env: ctx.env,
+    file: typeof flags.config === "string" ? flags.config : undefined
+  });
+  const { config, errors } = resolved;
+  if (flags.port !== undefined) {
+    const port = Number(flags.port);
+    if (Number.isInteger(port) && port > 0 && port <= 65535) config.port = port;
+    else errors.push("port phải là số nguyên từ 1 đến 65535.");
+  }
+  if (typeof flags.host === "string") config.host = flags.host;
+
+  if (errors.length) {
+    ctx.stderr.write("Cầu nối chưa cấu hình được:\n" + errors.map((e) => `  ✗ ${e}`).join("\n") + "\n\n" + bridgeHelp() + "\n");
+    return 1;
+  }
+
+  const preset = PROVIDERS[config.provider] || { label: config.provider };
+  if (flags.check) {
+    ctx.stdout.write(
+      [
+        `Cầu nối aicare — cấu hình hợp lệ (nguồn: ${resolved.source || config.source})`,
+        `  Nhà cung cấp: ${config.provider} (${preset.label})`,
+        `  Địa chỉ: ${config.base_url}`,
+        `  Model mặc định: ${config.model || "(client tự gửi model)"}`,
+        `  Khóa API: ${config.api_key ? redactKey(config.api_key) : "(không dùng)"}`,
+        `  Function calling aicare: ${config.tools_enabled !== false ? "bật" : "tắt"}`,
+        `  Số vòng sửa tối đa: ${config.max_revisions}`,
+        `  Địa chỉ nghe: http://${config.host}:${config.port}`
+      ].join("\n") + "\n"
+    );
+    return 0;
+  }
+
+  const server = createBridgeServer({ cwd: ctx.cwd, env: ctx.env, config });
+  return await new Promise((resolve) => {
+    server.on("error", (e) => {
+      ctx.stderr.write(`Không mở được cổng ${config.host}:${config.port}: ${e.message}\n`);
+      resolve(1);
+    });
+    server.listen(config.port, config.host, () => {
+      const base = `http://${config.host}:${config.port}`;
+      ctx.stdout.write(`aicare bridge đang chạy tại ${base}\n`);
+      ctx.stdout.write(`  Nhà cung cấp: ${config.provider} (${preset.label}) — ${config.base_url}\n`);
+      ctx.stdout.write(`  Điểm cuối cho ứng dụng chat: ${base}/v1  (POST ${base}/v1/chat/completions)\n`);
+      ctx.stdout.write(`  Kiểm sức khỏe: ${base}/health\n`);
+      ctx.stdout.write(`  Trang cấu hình: ${base}/\n`);
+      ctx.stdout.write("Chỉ nghe máy cục bộ, không có xác thực. Nhấn Ctrl+C để dừng.\n");
+    });
+    const stop = () => server.close(() => resolve(0));
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  });
+}
+
 /**
  * Chạy CLI. Trả về mã thoát.
  * @param {string[]} argv
@@ -249,6 +453,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   const ctx = {
     stdout: io.stdout || process.stdout,
     stderr: io.stderr || process.stderr,
+    stdin: io.stdin || process.stdin,
     env: io.env || process.env,
     cwd: io.cwd || process.cwd()
   };
@@ -276,6 +481,16 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       return cmdState(flags, rest.slice(1), ctx);
     case "page":
       return cmdPage(ctx);
+    case "hooks":
+      return cmdHooks(rest[1], flags, ctx);
+    case "hook":
+      if (rest[1] !== "stop") {
+        ctx.stderr.write(`Lệnh con không hợp lệ: "${rest[1] || ""}". Dùng: aicare hook stop (nội bộ, đọc JSON từ stdin).\n`);
+        return 2;
+      }
+      return await cmdHookStop(flags, ctx);
+    case "bridge":
+      return await cmdBridge(flags, ctx);
     default:
       ctx.stderr.write(`Lệnh không hợp lệ: "${cmd}".\n\n${HELP}`);
       return 2;

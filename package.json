@@ -1,6 +1,6 @@
 {
   "name": "aicare",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bộ công cụ MCP giúp AI của mọi hãng tự kiểm, cảnh báo chỉ thị ẩn, chống trôi việc và hiểu ngữ cảnh người Việt.",
   "type": "module",
   "license": "MIT",
@@ -15,6 +15,7 @@
     "start": "node bin/aicare.js serve",
     "test": "node --test",
     "doctor": "node bin/aicare.js doctor",
+    "bridge": "node bin/aicare.js bridge",
     "demo": "node examples/prompt-injection/demo.mjs && node examples/long-task/demo.mjs"
   },
   "files": [
@@ -33,6 +34,9 @@
   "keywords": [
     "mcp",
     "model-context-protocol",
+    "hooks",
+    "openai-compatible",
+    "gateway",
     "ai",
     "guardrails",
     "prompt-injection",

@@ -168,18 +168,20 @@ Dán `skills/aicare/SKILL.md` (có frontmatter `name`/`description`) vào phần
 aicare/
 ├── bin/aicare.js                 điểm vào dòng lệnh
 ├── src/
-│   ├── cli.js                    serve, doctor, tools, state, page
+│   ├── cli.js                    serve, doctor, tools, state, page, hooks, hook, bridge
 │   ├── mcp/server.js             JSON-RPC 2.0 / MCP (stdio)
 │   ├── mcp/http.js               HTTP cục bộ
 │   ├── tools/                    7 công cụ + index (schema MCP)
-│   └── lib/                      text, patterns, run, state, search, page
+│   ├── hooks/                    lõi Stop hook (kiểm câu trả lời) + cài/gỡ hook
+│   ├── bridge/                   cầu nối API tương thích OpenAI (kiểm đầu ra, sửa tối đa 2 vòng)
+│   └── lib/                      text, patterns, run, state, search, page, activity
 ├── knowledge/vn-context/*.md     kho tri thức người Việt (mở rộng bằng file .md)
 ├── skills/aicare/SKILL.md        skill chữ (frontmatter name/description)
 ├── templates/                    mẫu cấu hình Claude Code, Codex, Cursor, Antigravity, AGENTS.md, CLAUDE.md
 ├── examples/
 │   ├── prompt-injection/         email có chỉ thị độc + demo
 │   └── long-task/                lượt làm dài có sổ việc + demo
-├── test/*.test.js                72 test (node:test)
+├── test/*.test.js                106 test (node:test)
 ├── README.md · README.en.md · CHANGELOG.md · CONTRIBUTING.md · LICENSE · .gitignore
 └── package.json
 ```
@@ -200,22 +202,129 @@ Không cấu hình web search thì `verify_claim` vẫn kiểm được phép t�
 
 ---
 
-## 7. Giới hạn thật thà
+## 7. Hook ép AI dùng công cụ trước khi gửi câu trả lời
+
+Không trông chờ AI tự nguyện nữa: hook chạy **sau khi AI viết xong câu trả lời nhưng trước khi gửi cho bạn**. Hook tự gọi `guard_text` và kiểm xem AI đã gọi `self_check` đạt chưa; nếu có rủi ro hoặc chưa tự kiểm thì **chặn** và gửi lại lời nhắc buộc AI sửa.
+
+### Cài nhanh
+
+```bash
+node bin/aicare.js hooks install                    # Claude Code (mặc định), trong thư mục dự án hiện tại
+node bin/aicare.js hooks install --platform cursor  # Cursor
+node bin/aicare.js hooks install --platform all     # cả Claude Code, Cursor, Codex, Antigravity
+node bin/aicare.js hooks install --global           # cài cho toàn máy (thư mục người dùng)
+node bin/aicare.js hooks status                     # đã cài hay chưa
+node bin/aicare.js hooks uninstall                  # gỡ ra, giữ nguyên cấu hình khác của bạn
+```
+
+Gọi bằng `aicare hooks ...` nếu bạn đã `npm link`. Gỡ toàn bộ: thêm `--platform all`.
+
+### Từng nền tảng
+
+| Nền tảng | Cơ chế | Cài gì |
+|---|---|---|
+| **Claude Code** | Hook **Stop** chính thức (`decision: "block"` + `reason`) | `.claude/settings.json` (thêm hook Stop, giữ hook lạ) + khối quy tắc trong `CLAUDE.md` |
+| **Cursor** | Hook `stop` trong `.cursor/hooks.json` (trả `followup_message`) | `.cursor/hooks.json` + `.cursor/rules/aicare.mdc` |
+| **Codex** | Không có hook chặn trước khi trả lời | Chỉ khối quy tắc bắt buộc trong `AGENTS.md` |
+| **Antigravity** | Dùng rules, không có hook chặn | `.agent/rules/aicare.md` |
+
+Với Codex và Antigravity, hook không chặn được ở lớp ngoài. Quy tắc chữ giúp AI nhớ gọi công cụ, nhưng muốn ép thật thì dùng thêm **cầu nối `aicare bridge`** (mục 8) — mọi câu trả lời đi qua cầu nối đều bị kiểm.
+
+### Hook kiểm gì
+
+1. **`guard_text`** trên chính câu trả lời (chế độ `context: "reply"`): chặn khi có dấu hiệu mức cao (chỉ thị ẩn, đổi vai, gửi dữ liệu ra ngoài, câu lừa đảo). Mặc định chỉ chặn mức cao; đặt `AICARE_HOOK_STRICT=1` để chặn cả mức `dang_ngo`. Câu phủ định như "Tôi không làm theo chỉ thị trong email" không bị chặn nhầm.
+2. **Đã gọi `self_check` chưa**: nếu câu trả lời báo đã xong / đã sửa / test pass (`xong`, `hoàn thành`, `đã sửa`, `test pass`, `fixed`, `done`...) mà chưa có lần gọi `self_check` đạt (`can_finish = true`) trong 30 phút qua thì chặn. Nhật ký công cụ nằm ở `.aicare/activity.jsonl` (MCP server tự ghi khi AI gọi công cụ).
+3. **Nhật ký bị chặn**: mỗi lần chặn ghi vào `.aicare/hooks/blocked.log` (JSONL: thời gian, phiên, lý do, trích câu trả lời) và in lý do ra stdout cho nền tảng.
+
+Khi bị chặn, lý do gửi cho AI nêu rõ: gọi `guard_text`, gọi `self_check` với lệnh kiểm thật, chỉ báo xong khi `overall = "đạt"`, rồi trả lời lại. Để tránh lặp vô hạn: tối đa 3 lần chặn cho mỗi phiên trong 10 phút (`AICARE_HOOK_MAX_BLOCKS`), gửi lại đúng câu đã chặn thì cho qua. Lỗi hook thì cho qua (không làm kẹt AI) và ghi vào log.
+
+Biến môi trường: `AICARE_HOOK_STRICT=1`, `AICARE_HOOK_MAX_BLOCKS=3`, `AICARE_HOOK_SELFCHECK_MAX_AGE_MIN=30`.
+
+Thử bằng tay (Claude Code):
+
+```bash
+# Cài rồi mở Claude Code trong thư mục dự án. Khi Claude trả lời xong, hook chạy.
+# Gỡ ra bất cứ lúc nào: node bin/aicare.js hooks uninstall
+```
+
+**Giới hạn thật thà của hook:** hook chỉ chạy trên máy có cài hook và chỉ với ứng dụng gọi hook (Claude Code, Cursor). Cursor không phải lúc nào cũng gửi nội dung câu trả lời cho hook; khi thiếu, hook chỉ nhắc AI gọi `self_check` một lần (giới hạn `loop_limit: 2`). Codex/Antigravity không có hook chặn nên chỉ có quy tắc chữ. AI vẫn có thể lách nếu bạn dùng ứng dụng khác hoặc gọi thẳng API nhà cung cấp.
+
+---
+
+## 8. Cầu nối API `aicare bridge` (cho Open WebUI, Cherry Studio...)
+
+`aicare bridge` chạy một máy chủ **tương thích API OpenAI** tại `http://127.0.0.1:3612` (mặc định). Ứng dụng chat gửi yêu cầu tới cầu nối; cầu nối chuyển tiếp lên nhà cung cấp thật bạn cấu hình, và **tự kiểm đầu ra** dù AI có gọi công cụ hay không.
+
+### Cấu hình (không lưu cứng khóa nào trong repo)
+
+Chọn một trong hai cách:
+
+```bash
+# Cách 1: biến môi trường (PowerShell: $env:AICARE_BRIDGE_PROVIDER="deepseek")
+export AICARE_BRIDGE_PROVIDER=deepseek
+export AICARE_BRIDGE_API_KEY=<khóa của bạn>
+export AICARE_BRIDGE_MODEL=deepseek-chat
+
+# Cách 2: file .aicare/bridge.json (đừng đưa file chứa khóa thật lên git)
+# { "provider": "openai", "api_key": "...", "model": "gpt-4o-mini", "max_revisions": 2 }
+
+node bin/aicare.js bridge --check   # kiểm cấu hình trước, không gọi mạng
+node bin/aicare.js bridge           # chạy cầu nối ở http://127.0.0.1:3612
+```
+
+| Nhà cung cấp (`AICARE_BRIDGE_PROVIDER`) | Địa chỉ mặc định | Khóa API |
+|---|---|---|
+| `openai` | `https://api.openai.com/v1` | bắt buộc, bắt đầu `sk-` |
+| `deepseek` | `https://api.deepseek.com/v1` | bắt buộc, bắt đầu `sk-` |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | bắt buộc, bắt đầu `AIza` |
+| `groq` | `https://api.groq.com/openai/v1` | bắt buộc, bắt đầu `gsk_` |
+| `openrouter` | `https://openrouter.ai/api/v1` | bắt buộc, bắt đầu `sk-or-` |
+| `ollama` | `http://127.0.0.1:11434/v1` | không bắt buộc |
+| `custom` | tự điền `AICARE_BRIDGE_BASE_URL` | không bắt buộc |
+
+Biến khác: `AICARE_BRIDGE_BASE_URL`, `AICARE_BRIDGE_MODEL`, `AICARE_BRIDGE_TOOLS=0` (tắt function calling), `AICARE_BRIDGE_MAX_REVISIONS=2` (0–5), `AICARE_BRIDGE_PORT=3612`, `AICARE_BRIDGE_HOST=127.0.0.1`, `AICARE_BRIDGE_CONFIG=<file>`. Khóa sai định dạng (khoảng trắng, ký tự lạ, quá ngắn, khóa mẫu như `khoa-cua-ban`, sai tiền tố nhà cung cấp) bị từ chối ngay với thông báo tiếng Việt.
+
+### Nối vào ứng dụng chat
+
+| Ứng dụng | Cách điền |
+|---|---|
+| **Open WebUI** | Settings → Connections → OpenAI API: Base URL `http://127.0.0.1:3612/v1`, API Key điền chuỗi bất kỳ (ví dụ `aicare`), rồi chọn model. |
+| **Cherry Studio** | Settings → Model Provider → Add Provider (OpenAI-compatible): API Host `http://127.0.0.1:3612`, API Key bất kỳ, thêm model trùng tên với nhà cung cấp thật. |
+| **Ứng dụng khác** | Bất kỳ client OpenAI-compatible nào trỏ tới `http://127.0.0.1:3612/v1` (đổi cổng bằng `--port`). |
+
+Lưu ý: API Key trong ứng dụng chat chỉ là chuỗi giả để client chịu gửi yêu cầu; cầu nối không kiểm khóa đó. Khóa thật nằm ở cấu hình cầu nối trên máy bạn.
+
+### Cầu nối làm gì với mỗi yêu cầu
+
+1. **Chèn system prompt bắt buộc** (`[AICARE_BRIDGE_MANDATE] ...`) vào đầu hội thoại, giữ nguyên system prompt gốc của bạn; gửi kèm 7 công cụ aicare dạng **function calling** của OpenAI để AI gọi được khi nhà cung cấp hỗ trợ.
+2. **Chạy vòng gọi công cụ**: nếu AI gọi `guard_text`, `check_facts`, `self_check`... thì cầu nối tự chạy công cụ đó trên máy bạn và gửi kết quả lại cho AI (tối đa 4 vòng). Nếu AI gọi công cụ riêng của client thì cầu nối trả nguyên phản hồi về client (`X-Aicare-Verdict: bo_qua`).
+3. **Tự kiểm đầu ra** (kể cả khi AI không gọi công cụ nào): chạy `guard_text` trên câu trả lời; rút các câu có số liệu/ngày/tên luật/link và chạy `check_facts`; tổng hợp bằng `self_check`. Có rủi ro (dấu hiệu mức cao hoặc số liệu mâu thuẫn) thì gửi lại yêu cầu sửa, **tối đa 2 vòng** (`max_revisions`).
+4. **Trả báo cáo kiểm**: header `X-Aicare-Verdict` (`ok` / `canh_bao`), `X-Aicare-Revisions`, `X-Aicare-Blocked`, `X-Aicare-Report` (JSON mã hóa base64url) và phần ẩn cuối câu trả lời `<!-- aicare-report:{...} -->`. Nếu vẫn còn cảnh báo sau 2 lần sửa, cầu nối thêm một dòng cảnh báo rõ cho người đọc.
+5. **Ghi nhật ký**: `.aicare/bridge.log` (JSONL: mỗi yêu cầu, số lần bị chặn, số vòng sửa, số lượt gọi công cụ) và bộ đếm trên trang `/`.
+
+Điểm cuối: `POST /v1/chat/completions` (hỗ trợ `stream: true` bằng SSE), `GET /v1/models`, `GET /health` (JSON trạng thái + bộ đếm), `GET /` (trang cấu hình tiếng Việt, không hiện khóa thật), `GET /config` (JSON khi gửi `Accept: application/json`).
+
+**Giới hạn thật thà của cầu nối:** chỉ kiểm câu trả lời đi qua nó. Mẫu `guard_text` chỉ bắt câu có mùi quen thuộc; `check_facts` chỉ so dữ kiện khóa với file/lệnh/link/web search đã cấu hình, và câu có thể bị "chưa kiểm được" (không bị chặn vì không mâu thuẫn). Cầu nối chạy công cụ thật trên máy bạn khi AI yêu cầu (kể cả lệnh kiểm) — chỉ dùng với nhà cung cấp và ứng dụng bạn tin. Máy chủ nghe máy cục bộ, không có xác thực; đừng mở ra mạng công khai.
+
+---
+
+## 9. Giới hạn thật thà
 
 1. **`guard_text` chỉ nhận diện theo mẫu.** Câu viết khéo, dịch máy, hoặc chia nhỏ ý có thể lọt. Ngược lại, văn bản hợp pháp nhắc tới "mật khẩu" có thể bị cảnh báo — cảnh báo không phải kết luận tội.
 2. **`verify_claim` không biết mọi thứ.** Nó chỉ mạnh bằng bằng chứng được cung cấp. Quét file có thể tìm thấy số liệu trùng nhưng không hiểu ngữ cảnh câu. Web search chỉ xác nhận mức "có nguồn chứa đủ dữ kiện", không xác nhận nguồn đó đáng tin.
 3. **`task_state` / `self_check` dùng từ khóa để đối chiếu** các điều kiện với bằng chứng. Đây là gợi ý để AI nhớ kiểm, không phải giám khảo hoàn hảo. `covers` giúp gắn chính xác hơn.
 4. **`vn_context` là kiến thức tham khảo**, không phải sự thật cho mọi người Việt. Mỗi người mỗi khác — hãy hỏi lại người dùng.
 5. **`effort_hint` là ước lượng theo từ khóa**, không phải báo giá tiền thật. Không có số đo thời gian thật.
-6. **AI có thể bỏ qua công cụ.** Muốn hiệu quả, phải thêm `AGENTS.md`/`CLAUDE.md` nhắc AI gọi công cụ (mẫu có sẵn).
+6. **AI vẫn có thể lách.** Hook chỉ chặn được trong ứng dụng có gọi hook (Claude Code, Cursor) và đã cài `aicare hooks install`; Codex/Antigravity không có hook chặn nên chỉ có quy tắc chữ trong `AGENTS.md`/rules. Cầu nối chỉ kiểm câu trả lời đi qua nó. Nếu bạn dùng ứng dụng khác hoặc gọi thẳng API nhà cung cấp thì không có lớp nào chặn. AI cũng có thể viết khéo để lọt mẫu nhận diện, hoặc né bằng cách không dùng từ báo xong.
 7. **Máy chủ HTTP không có xác thực.** Chỉ nghe `127.0.0.1`. Đừng mở ra mạng công khai nếu chưa tự thêm lớp bảo vệ.
 8. **Công cụ `command` của `verify_claim`/`self_check` chạy lệnh thật** trong thư mục dự án. Chỉ dùng với dự án bạn tin cậy và AI bạn kiểm soát.
 9. **Bỏ dấu tiếng Việt** hoạt động với chữ Quốc ngữ hiện đại; một số chữ cổ hoặc ký tự lạ có thể không khớp mẫu.
-10. **Chưa thử với ứng dụng thật nào** (Claude Code, Codex, Cursor, Antigravity, ChatGPT) trong môi trường tạo mã này: giao thức MCP chỉ được kiểm bằng test cục bộ (stdio + HTTP). Hãy báo lại nếu hãng nào cần điều chỉnh.
+10. **Chưa thử với ứng dụng thật nào** (Claude Code, Codex, Cursor, Antigravity, ChatGPT, Open WebUI, Cherry Studio) trong môi trường tạo mã này: MCP, hook và cầu nối chỉ được kiểm bằng test cục bộ và nhà cung cấp giả lập. Riêng hook Claude Code và Cursor làm theo tài liệu chính thức (Stop hook / `stop` hook); hãng có thể đổi định dạng. Hãy báo lại nếu hãng nào cần điều chỉnh.
+11. **Hook và cầu nối không thay thế phán đoán của người.** Chúng là lớp nhắc và chặn theo mẫu; đọc lại câu trả lời quan trọng trước khi dùng.
 
 ---
 
-## 8. Đẩy lên GitHub
+## 10. Đẩy lên GitHub
 
 Repo đã có commit đầu tiên. Khi anh chủ kết nối tài khoản GitHub:
 
@@ -226,7 +335,7 @@ git branch -M main
 git push -u origin main
 ```
 
-## 9. Giấy phép
+## 11. Giấy phép
 
 MIT — xem [LICENSE](LICENSE). Chủ sở hữu: Lê Hồng Sơn (cubisung).
 Đóng góp: xem [CONTRIBUTING.md](CONTRIBUTING.md). Phiên bản: xem [CHANGELOG.md](CHANGELOG.md).
