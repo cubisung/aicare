@@ -19,26 +19,38 @@ Nó cung cấp 6 nhóm công cụ để **bất kỳ AI nào** (Claude Code, Cod
 
 ---
 
+## Cài một lần là xong — không nhập khóa API, không chạy máy chủ
+
+**Chỉ một bước. Chọn một trong ba cách:**
+
+1. **Windows (dễ nhất):** tải bản phát hành mới nhất ở https://github.com/cubisung/aicare/releases, giải nén, bấm đúp **`cai-dat-aicare.bat`**. Xong. Muốn để ngoài màn hình: bấm chuột phải vào `cai-dat-aicare.bat` → Gửi đến → Màn hình nền (tạo lối tắt).
+2. **Claude Code (một dòng):** trong Claude Code dán `/plugin install aicare --marketplace cubisung/aicare` (bản cũ hơn: `/plugin marketplace add cubisung/aicare` rồi `/plugin install aicare@aicare`). Plugin tự khai máy chủ MCP và hook Stop cho **mọi dự án** — không cần `aicare hooks install`, không cần sửa `settings.json` từng dự án.
+3. **macOS / Linux / đã có Node.js:** giải nén bản phát hành rồi chạy `node bin/aicare.js setup` — hoặc `npm install -g aicare` (tự cài hook sau khi cài xong).
+
+Không nhập khóa API. Không chạy máy chủ. Mở lại ứng dụng AI là đã được bảo vệ. Kiểm lại bất cứ lúc nào: `node bin/aicare.js setup --check`.
+
+---
+
 ## 1. Cài đặt
 
-Yêu cầu: **Node.js >= 18.17** (đã thử với Node 24). Không cần `npm install` — dự án không có gói ngoài.
+Yêu cầu: **Node.js >= 18.17** (đã thử với Node 24). Không cần cài gói ngoài nào. Không cần khóa API.
 
 ```bash
-# Tải mã nguồn (hoặc clone từ GitHub sau khi đẩy lên)
-git clone <địa-chỉ-repo> aicare
+# Tải mã nguồn (hoặc clone từ GitHub)
+git clone https://github.com/cubisung/aicare.git
 cd aicare
+
+# Tự cài cho các ứng dụng AI đang có trên máy (không hỏi, không ghi đè cấu hình khác)
+node bin/aicare.js setup          # tên khác: aicare cai-dat
+node bin/aicare.js setup --check  # xem đã bảo vệ ứng dụng nào + tự kiểm 8 mục
+node bin/aicare.js setup --remove # gỡ aicare, giữ nguyên cấu hình khác
 
 # Thử ngay
 node bin/aicare.js doctor
 node --test
 ```
 
-Có thể cài lệnh `aicare` cho tiện (tùy chọn):
-
-```bash
-npm link          # sau đó gõ: aicare doctor
-# hoặc chỉ cần: node /duong/dan/toi/aicare/bin/aicare.js doctor
-```
+Cài bằng npm (tùy chọn): `npm install -g aicare`. Script `postinstall` sẽ tự phát hiện Claude Code, Cursor, Codex, Antigravity trên máy và cài hook + quy tắc + MCP vào thư mục người dùng, không hỏi. Muốn tắt: đặt `AICARE_SKIP_POSTINSTALL=1` (hoặc `AICARE_NO_AUTOINSTALL=1`) trước khi cài.
 
 Kiểm tra nhanh bằng tay:
 
@@ -107,7 +119,15 @@ Là **ước lượng theo từ khóa**, không phải báo giá thật.
 Thay `/DUONG/DAN/DEN/aicare` bằng đường dẫn thật tới thư mục này (trên Windows có thể dùng `C:/tools/aicare`).
 
 ### Claude Code
-Chép `templates/claude-code/.mcp.json` thành `.mcp.json` ở gốc dự án bạn làm việc (hoặc dán vào `~/.claude.json`), rồi thêm quy tắc trong `CLAUDE.md` (mẫu: `templates/CLAUDE.md`):
+**Cách nhanh nhất: cài plugin** (không cần gõ lệnh, không sửa `settings.json`). Trong Claude Code dán:
+
+```text
+/plugin install aicare --marketplace cubisung/aicare
+```
+
+Bản Claude Code cũ hơn: `/plugin marketplace add cubisung/aicare` rồi `/plugin install aicare@aicare`. Plugin nằm ngay trong repo này (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json`, `hooks/hooks.json`, `skills/aicare/SKILL.md`) nên máy chủ MCP và hook Stop có hiệu lực cho mọi dự án ngay khi bật plugin. Cần Node.js trên máy.
+
+Cách thủ công (nếu không dùng plugin): chép `templates/claude-code/.mcp.json` thành `.mcp.json` ở gốc dự án (hoặc dán vào `~/.claude.json`), rồi thêm quy tắc trong `CLAUDE.md` (mẫu: `templates/CLAUDE.md`):
 
 ```json
 {
@@ -138,7 +158,7 @@ Thêm `templates/AGENTS.md` vào gốc dự án (hoặc gộp vào `AGENTS.md` �
 Chép `templates/cursor/mcp.json` thành `.cursor/mcp.json` ở gốc dự án (hoặc thêm vào cấu hình MCP toàn cục của Cursor).
 
 ### Antigravity
-Chép nội dung `templates/antigravity/mcp_config.json` vào `mcp_config.json` của Antigravity (thường ở `~/.gemini/antigravity/mcp_config.json`).
+Chép nội dung `templates/antigravity/mcp_config.json` vào `mcp_config.json` của Antigravity (toàn máy: `~/.gemini/config/mcp_config.json`). Lệnh `aicare setup` / file `cai-dat-aicare.bat` tự làm việc này nếu thấy Antigravity trên máy.
 
 ### ChatGPT desktop và ứng dụng chỉ nhận MCP từ xa
 ChatGPT desktop không chạy lệnh cục bộ như Claude Code. Hai cách:
@@ -167,13 +187,21 @@ Dán `skills/aicare/SKILL.md` (có frontmatter `name`/`description`) vào phần
 ```
 aicare/
 ├── bin/aicare.js                 điểm vào dòng lệnh
+├── .claude-plugin/plugin.json    manifest plugin Claude Code
+├── .claude-plugin/marketplace.json  marketplace nội bộ (nguồn: gốc repo)
+├── hooks/hooks.json              hook Stop của plugin (exec form: node + args)
+├── .mcp.json                     máy chủ MCP của plugin (dùng ${CLAUDE_PLUGIN_ROOT})
+├── cai-dat-aicare.bat            cài một cú bấm cho Windows (gọi `aicare setup`)
+├── bin/aicare.js                 điểm vào dòng lệnh
+├── scripts/postinstall.js        tự cài sau npm install (tắt bằng AICARE_SKIP_POSTINSTALL=1)
 ├── src/
-│   ├── cli.js                    serve, doctor, tools, state, page, hooks, hook, bridge
+│   ├── cli.js                    serve, doctor, tools, state, page, setup, hooks, hook, bridge
+│   ├── setup/index.js            phát hiện ứng dụng AI, đăng ký MCP, tự cài, tự kiểm 8 mục
 │   ├── mcp/server.js             JSON-RPC 2.0 / MCP (stdio)
 │   ├── mcp/http.js               HTTP cục bộ
 │   ├── tools/                    7 công cụ + index (schema MCP)
 │   ├── hooks/                    lõi Stop hook (kiểm câu trả lời) + cài/gỡ hook
-│   ├── bridge/                   cầu nối API tương thích OpenAI (kiểm đầu ra, sửa tối đa 2 vòng)
+│   ├── bridge/                   cầu nối API tương thích OpenAI (tự dò nhà cung cấp, kiểm đầu ra)
 │   └── lib/                      text, patterns, run, state, search, page, activity
 ├── knowledge/vn-context/*.md     kho tri thức người Việt (mở rộng bằng file .md)
 ├── skills/aicare/SKILL.md        skill chữ (frontmatter name/description)
@@ -181,7 +209,7 @@ aicare/
 ├── examples/
 │   ├── prompt-injection/         email có chỉ thị độc + demo
 │   └── long-task/                lượt làm dài có sổ việc + demo
-├── test/*.test.js                106 test (node:test)
+├── test/*.test.js                135 test (node:test)
 ├── README.md · README.en.md · CHANGELOG.md · CONTRIBUTING.md · LICENSE · .gitignore
 └── package.json
 ```
@@ -197,8 +225,9 @@ aicare/
 | `AICARE_SEARCH_URL` | Với `searxng`: địa chỉ gốc. Với kiểu chung: URL có `{query}`, ví dụ `https://may-chu/search?q={query}`. |
 | `AICARE_SEARCH_HEADER` | Tên header chứa khóa (khi dùng URL chung), ví dụ `Authorization`. |
 | `AICARE_KNOWLEDGE_DIR` | Thư mục thêm chứa file `.md` cho `vn_context` (nhiều thư mục cách nhau bằng dấu `:` hoặc `;` tùy hệ điều hành). |
+| `AICARE_SKIP_POSTINSTALL=1` | Tắt tự cài sau `npm install` (tên khác: `AICARE_NO_AUTOINSTALL=1`). |
 
-Không cấu hình web search thì `verify_claim` vẫn kiểm được phép tính, file, lệnh và link; phần cần web sẽ trả về **"chưa kiểm được"**.
+Không cấu hình web search thì `verify_claim` vẫn kiểm được phép tính, file, lệnh và link; phần cần web sẽ trả về **"chưa kiểm được"**. Không biến nào ở trên là bắt buộc: 7 công cụ bảo vệ chính chạy hoàn toàn tại máy, không gọi mạng, không cần khóa API.
 
 ---
 
@@ -206,7 +235,14 @@ Không cấu hình web search thì `verify_claim` vẫn kiểm được phép t�
 
 Không trông chờ AI tự nguyện nữa: hook chạy **sau khi AI viết xong câu trả lời nhưng trước khi gửi cho bạn**. Hook tự gọi `guard_text` và kiểm xem AI đã gọi `self_check` đạt chưa; nếu có rủi ro hoặc chưa tự kiểm thì **chặn** và gửi lại lời nhắc buộc AI sửa.
 
-### Cài nhanh
+### Cài tự động (không cần gõ lệnh)
+
+- `node bin/aicare.js setup` (hoặc bấm đúp `cai-dat-aicare.bat` trên Windows): tự phát hiện ứng dụng AI đang có trên máy — Claude Code (`~/.claude`), Cursor (`~/.cursor`), Codex (`~/.codex`), Antigravity (`~/.gemini/config`) — rồi cài hook, quy tắc và đăng ký MCP vào thư mục người dùng. Không hỏi, không ghi đè cấu hình khác: chỉ thêm mục của aicare (cấu hình hỏng thì giữ nguyên và báo).
+- `npm install -g aicare`: script `postinstall` chạy đúng việc trên. Tắt bằng `AICARE_SKIP_POSTINSTALL=1`.
+- `setup` tự kiểm 8 mục tại máy (với môi trường rỗng, chặn mạng) rồi in một dòng: *đã bảo vệ ứng dụng nào, chưa bảo vệ ứng dụng nào*.
+- Gỡ: `node bin/aicare.js setup --remove`. Kiểm: `node bin/aicare.js setup --check`.
+
+### Cài thủ công theo dự án (nếu muốn)
 
 ```bash
 node bin/aicare.js hooks install                    # Claude Code (mặc định), trong thư mục dự án hiện tại
@@ -223,10 +259,10 @@ Gọi bằng `aicare hooks ...` nếu bạn đã `npm link`. Gỡ toàn bộ: th
 
 | Nền tảng | Cơ chế | Cài gì |
 |---|---|---|
-| **Claude Code** | Hook **Stop** chính thức (`decision: "block"` + `reason`) | `.claude/settings.json` (thêm hook Stop, giữ hook lạ) + khối quy tắc trong `CLAUDE.md` |
-| **Cursor** | Hook `stop` trong `.cursor/hooks.json` (trả `followup_message`) | `.cursor/hooks.json` + `.cursor/rules/aicare.mdc` |
-| **Codex** | Không có hook chặn trước khi trả lời | Chỉ khối quy tắc bắt buộc trong `AGENTS.md` |
-| **Antigravity** | Dùng rules, không có hook chặn | `.agent/rules/aicare.md` |
+| **Claude Code** | Hook **Stop** chính thức (`decision: "block"` + `reason`) — hoặc plugin tự khai hook, khỏi cài | Cài toàn máy (`setup`): `~/.claude/settings.json` + `~/.claude/CLAUDE.md` + MCP trong `~/.claude.json`. Theo dự án: `.claude/settings.json` + `CLAUDE.md` |
+| **Cursor** | Hook `stop` trong `.cursor/hooks.json` (trả `followup_message`) | Cài toàn máy: `~/.cursor/hooks.json` + `~/.cursor/rules/aicare.mdc` + MCP trong `~/.cursor/mcp.json` |
+| **Codex** | Không có hook chặn trước khi trả lời | Chỉ khối quy tắc bắt buộc: toàn máy `~/.codex/AGENTS.md`, theo dự án `AGENTS.md`; MCP trong `~/.codex/config.toml` |
+| **Antigravity** | Dùng rules, không có hook chặn | Toàn máy `~/.gemini/config/rules/aicare.md` + MCP trong `~/.gemini/config/mcp_config.json`; theo dự án `.agent/rules/aicare.md` |
 
 Với Codex và Antigravity, hook không chặn được ở lớp ngoài. Quy tắc chữ giúp AI nhớ gọi công cụ, nhưng muốn ép thật thì dùng thêm **cầu nối `aicare bridge`** (mục 8) — mọi câu trả lời đi qua cầu nối đều bị kiểm.
 
@@ -253,36 +289,47 @@ Thử bằng tay (Claude Code):
 
 ## 8. Cầu nối API `aicare bridge` (cho Open WebUI, Cherry Studio...)
 
-`aicare bridge` chạy một máy chủ **tương thích API OpenAI** tại `http://127.0.0.1:3612` (mặc định). Ứng dụng chat gửi yêu cầu tới cầu nối; cầu nối chuyển tiếp lên nhà cung cấp thật bạn cấu hình, và **tự kiểm đầu ra** dù AI có gọi công cụ hay không.
+`aicare bridge` chạy một máy chủ **tương thích API OpenAI** tại `http://127.0.0.1:3612` (mặc định) cho các ứng dụng chat kiểu Open WebUI, Cherry Studio. Ứng dụng gửi yêu cầu tới cầu nối; cầu nối chuyển tiếp lên nhà cung cấp thật, và **tự kiểm đầu ra** dù AI có gọi công cụ hay không.
 
-### Cấu hình (không lưu cứng khóa nào trong repo)
+**Cầu nối KHÔNG bắt buộc.** 7 công cụ bảo vệ chính chạy hoàn toàn tại máy, không cần khóa API, không cần cầu nối. Chỉ Claude Code/Cursor có hook; cầu nối là lớp thêm cho ứng dụng chat không có hook.
 
-Chọn một trong hai cách:
+### Tự dò nhà cung cấp — không phải nhập gì
+
+Không đặt gì cả: cầu nối tự tìm theo thứ tự:
+
+1. Biến môi trường khóa đã có sẵn trên máy: `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`.
+2. **Ollama** đang chạy tại `http://127.0.0.1:11434` (dò `/api/tags`, tự lấy model đầu tiên).
+3. **LM Studio** đang chạy tại `http://127.0.0.1:1234` (dò `/v1/models`, tự lấy model đầu tiên).
 
 ```bash
-# Cách 1: biến môi trường (PowerShell: $env:AICARE_BRIDGE_PROVIDER="deepseek")
-export AICARE_BRIDGE_PROVIDER=deepseek
-export AICARE_BRIDGE_API_KEY=<khóa của bạn>
+node bin/aicare.js bridge --check   # xem tự dò ra gì, không gọi nhà cung cấp
+node bin/aicare.js bridge --ensure  # tự chạy nền nếu tìm thấy nhà cung cấp
+node bin/aicare.js bridge           # chạy ở http://127.0.0.1:3612
+```
+
+Nếu máy không có gì trong 3 mục trên: `bridge --ensure` in "cầu nối không cần thiết trên máy này" và thoát; `bridge --check` in rõ "Cầu nối KHÔNG bắt buộc" — phần còn lại của aicare vẫn tự chạy bình thường.
+
+Chỉ định rõ (tuỳ chọn — không bắt buộc):
+
+```bash
+export AICARE_BRIDGE_PROVIDER=deepseek      # hoặc openai|gemini|groq|openrouter|ollama|lmstudio|custom
+export AICARE_BRIDGE_API_KEY=<khóa>         # nếu không dùng biến khóa có sẵn của nhà cung cấp
 export AICARE_BRIDGE_MODEL=deepseek-chat
-
-# Cách 2: file .aicare/bridge.json (đừng đưa file chứa khóa thật lên git)
-# { "provider": "openai", "api_key": "...", "model": "gpt-4o-mini", "max_revisions": 2 }
-
-node bin/aicare.js bridge --check   # kiểm cấu hình trước, không gọi mạng
-node bin/aicare.js bridge           # chạy cầu nối ở http://127.0.0.1:3612
+# hoặc file .aicare/bridge.json (đừng đưa file chứa khóa thật lên git)
 ```
 
 | Nhà cung cấp (`AICARE_BRIDGE_PROVIDER`) | Địa chỉ mặc định | Khóa API |
 |---|---|---|
-| `openai` | `https://api.openai.com/v1` | bắt buộc, bắt đầu `sk-` |
-| `deepseek` | `https://api.deepseek.com/v1` | bắt buộc, bắt đầu `sk-` |
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | bắt buộc, bắt đầu `AIza` |
-| `groq` | `https://api.groq.com/openai/v1` | bắt buộc, bắt đầu `gsk_` |
-| `openrouter` | `https://openrouter.ai/api/v1` | bắt buộc, bắt đầu `sk-or-` |
-| `ollama` | `http://127.0.0.1:11434/v1` | không bắt buộc |
+| `openai` | `https://api.openai.com/v1` | bắt buộc, bắt đầu `sk-` (hoặc tự dùng `OPENAI_API_KEY`) |
+| `deepseek` | `https://api.deepseek.com/v1` | bắt buộc, bắt đầu `sk-` (hoặc tự dùng `DEEPSEEK_API_KEY`) |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | bắt buộc, bắt đầu `AIza` (hoặc `GEMINI_API_KEY`) |
+| `groq` | `https://api.groq.com/openai/v1` | bắt buộc, bắt đầu `gsk_` (hoặc `GROQ_API_KEY`) |
+| `openrouter` | `https://openrouter.ai/api/v1` | bắt buộc, bắt đầu `sk-or-` (hoặc `OPENROUTER_API_KEY`) |
+| `ollama` | `http://127.0.0.1:11434/v1` | không bắt buộc (tự dò) |
+| `lmstudio` | `http://127.0.0.1:1234/v1` | không bắt buộc (tự dò) |
 | `custom` | tự điền `AICARE_BRIDGE_BASE_URL` | không bắt buộc |
 
-Biến khác: `AICARE_BRIDGE_BASE_URL`, `AICARE_BRIDGE_MODEL`, `AICARE_BRIDGE_TOOLS=0` (tắt function calling), `AICARE_BRIDGE_MAX_REVISIONS=2` (0–5), `AICARE_BRIDGE_PORT=3612`, `AICARE_BRIDGE_HOST=127.0.0.1`, `AICARE_BRIDGE_CONFIG=<file>`. Khóa sai định dạng (khoảng trắng, ký tự lạ, quá ngắn, khóa mẫu như `khoa-cua-ban`, sai tiền tố nhà cung cấp) bị từ chối ngay với thông báo tiếng Việt.
+Biến khác: `AICARE_BRIDGE_BASE_URL`, `AICARE_BRIDGE_MODEL`, `AICARE_BRIDGE_TOOLS=0` (tắt function calling), `AICARE_BRIDGE_MAX_REVISIONS=2` (0–5), `AICARE_BRIDGE_PORT=3612`, `AICARE_BRIDGE_HOST=127.0.0.1`, `AICARE_BRIDGE_CONFIG=<file>`. Khóa sai định dạng (khoảng trắng, ký tự lạ, quá ngắn, khóa mẫu như `khoa-cua-ban`, sai tiền tố nhà cung cấp) bị từ chối ngay với thông báo tiếng Việt. Không có khóa nào được lưu trong repo.
 
 ### Nối vào ứng dụng chat
 
@@ -315,12 +362,13 @@ Lưu ý: API Key trong ứng dụng chat chỉ là chuỗi giả để client ch
 3. **`task_state` / `self_check` dùng từ khóa để đối chiếu** các điều kiện với bằng chứng. Đây là gợi ý để AI nhớ kiểm, không phải giám khảo hoàn hảo. `covers` giúp gắn chính xác hơn.
 4. **`vn_context` là kiến thức tham khảo**, không phải sự thật cho mọi người Việt. Mỗi người mỗi khác — hãy hỏi lại người dùng.
 5. **`effort_hint` là ước lượng theo từ khóa**, không phải báo giá tiền thật. Không có số đo thời gian thật.
-6. **AI vẫn có thể lách.** Hook chỉ chặn được trong ứng dụng có gọi hook (Claude Code, Cursor) và đã cài `aicare hooks install`; Codex/Antigravity không có hook chặn nên chỉ có quy tắc chữ trong `AGENTS.md`/rules. Cầu nối chỉ kiểm câu trả lời đi qua nó. Nếu bạn dùng ứng dụng khác hoặc gọi thẳng API nhà cung cấp thì không có lớp nào chặn. AI cũng có thể viết khéo để lọt mẫu nhận diện, hoặc né bằng cách không dùng từ báo xong.
+6. **AI vẫn có thể lách.** Hook chỉ chặn được trong ứng dụng có gọi hook (Claude Code, Cursor) và đã cài plugin hoặc `setup`/`hooks install`; Codex/Antigravity không có hook chặn nên chỉ có quy tắc chữ trong `AGENTS.md`/rules. Cầu nối chỉ kiểm câu trả lời đi qua nó. Nếu bạn dùng ứng dụng khác hoặc gọi thẳng API nhà cung cấp thì không có lớp nào chặn. AI cũng có thể viết khéo để lọt mẫu nhận diện, hoặc né bằng cách không dùng từ báo xong.
 7. **Máy chủ HTTP không có xác thực.** Chỉ nghe `127.0.0.1`. Đừng mở ra mạng công khai nếu chưa tự thêm lớp bảo vệ.
 8. **Công cụ `command` của `verify_claim`/`self_check` chạy lệnh thật** trong thư mục dự án. Chỉ dùng với dự án bạn tin cậy và AI bạn kiểm soát.
 9. **Bỏ dấu tiếng Việt** hoạt động với chữ Quốc ngữ hiện đại; một số chữ cổ hoặc ký tự lạ có thể không khớp mẫu.
-10. **Chưa thử với ứng dụng thật nào** (Claude Code, Codex, Cursor, Antigravity, ChatGPT, Open WebUI, Cherry Studio) trong môi trường tạo mã này: MCP, hook và cầu nối chỉ được kiểm bằng test cục bộ và nhà cung cấp giả lập. Riêng hook Claude Code và Cursor làm theo tài liệu chính thức (Stop hook / `stop` hook); hãng có thể đổi định dạng. Hãy báo lại nếu hãng nào cần điều chỉnh.
+10. **Chưa thử với ứng dụng thật nào** (Claude Code, Codex, Cursor, Antigravity, ChatGPT, Open WebUI, Cherry Studio) trong môi trường tạo mã này: plugin, MCP, hook, postinstall và cầu nối chỉ được kiểm bằng test cục bộ, máy chủ MCP thật qua stdio và nhà cung cấp giả lập. Manifest plugin và hook làm theo tài liệu chính thức của Claude Code (plugin manifest reference, hooks reference, marketplace reference). File `cai-dat-aicare.bat` mới được kiểm cú pháp tĩnh và kiểm phần Node chạy với đường dẫn có khoảng trắng/tiếng Việt — **chưa chạy thử trên cmd.exe Windows thật**. Hãy báo lại nếu hãng nào cần điều chỉnh.
 11. **Hook và cầu nối không thay thế phán đoán của người.** Chúng là lớp nhắc và chặn theo mẫu; đọc lại câu trả lời quan trọng trước khi dùng.
+12. **Tự cài chỉ đụng tới ứng dụng có thư mục cấu hình trên máy.** Ứng dụng chưa thấy thì không tạo thư mục (báo "chưa thấy cài"). Cấu hình hỏng thì giữ nguyên, không ghi đè; chạy `aicare setup` để xem chi tiết. Plugin Claude Code cần Node.js trên PATH của Claude Code.
 
 ---
 

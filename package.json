@@ -1,10 +1,15 @@
 {
   "name": "aicare",
-  "version": "0.2.0",
-  "description": "Bộ công cụ MCP giúp AI của mọi hãng tự kiểm, cảnh báo chỉ thị ẩn, chống trôi việc và hiểu ngữ cảnh người Việt.",
+  "version": "0.3.0",
+  "description": "Bộ công cụ MCP giúp AI của mọi hãng tự kiểm, cảnh báo chỉ thị ẩn, chống trôi việc và hiểu ngữ cảnh người Việt. Cài một lần là chạy, không cần khóa API.",
   "type": "module",
   "license": "MIT",
   "author": "Lê Hồng Sơn (cubisung)",
+  "homepage": "https://github.com/cubisung/aicare",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cubisung/aicare.git"
+  },
   "bin": {
     "aicare": "bin/aicare.js"
   },
@@ -16,15 +21,22 @@
     "test": "node --test",
     "doctor": "node bin/aicare.js doctor",
     "bridge": "node bin/aicare.js bridge",
+    "setup": "node bin/aicare.js setup",
+    "postinstall": "node scripts/postinstall.js",
     "demo": "node examples/prompt-injection/demo.mjs && node examples/long-task/demo.mjs"
   },
   "files": [
     "bin/",
     "src/",
+    "scripts/",
     "knowledge/",
     "skills/",
     "templates/",
     "examples/",
+    "hooks/",
+    ".claude-plugin/",
+    ".mcp.json",
+    "cai-dat-aicare.bat",
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
@@ -34,6 +46,7 @@
   "keywords": [
     "mcp",
     "model-context-protocol",
+    "claude-code-plugin",
     "hooks",
     "openai-compatible",
     "gateway",

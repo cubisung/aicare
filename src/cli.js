@@ -2,7 +2,9 @@
 
 import fs from "node:fs";
 import os from "node:os";
+import net from "node:net";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { listTools, callTool } from "./tools/index.js";
 import { loadState } from "./lib/state.js";
@@ -15,8 +17,9 @@ import { startStdio, SERVER_VERSION } from "./mcp/server.js";
 import { createHttpServer } from "./mcp/http.js";
 import { runStopHook, logHookError } from "./hooks/core.js";
 import { installHooks, uninstallHooks, hooksStatus, PLATFORMS, PLATFORM_LABEL } from "./hooks/install.js";
-import { resolveBridgeConfig, PROVIDERS, redactKey, bridgeHelp } from "./bridge/config.js";
+import { resolveBridgeConfigAuto, PROVIDERS, redactKey, bridgeHelp } from "./bridge/config.js";
 import { createBridgeServer } from "./bridge/server.js";
+import { runSetup, removeSetup, setupStatus, selfTest, APP_ORDER, APPS } from "./setup/index.js";
 
 const BIN = fileURLToPath(new URL("../bin/aicare.js", import.meta.url));
 
@@ -30,12 +33,17 @@ Cách dùng:
   aicare tools              Liệt kê công cụ MCP
   aicare state [--json]     Xem sổ việc .aicare/state.json trong thư mục hiện tại
   aicare page               Tạo trang HTML .aicare/state.html để xem sổ việc
+  aicare setup              Tự cài: phát hiện Claude Code, Cursor, Codex, Antigravity trên máy, cài hook + quy tắc + MCP, tự kiểm
+        [--check] [--remove]     (--check: chỉ xem trạng thái; --remove: gỡ aicare khỏi các ứng dụng)
+  aicare cai-dat           Tên khác của aicare setup
   aicare hooks install      Cài hook chặn câu trả lời rủi ro (mặc định Claude Code; --platform cursor|codex|antigravity|all)
         [--platform claude] [--global]   (--global: cài cho cả máy, vào thư mục người dùng)
   aicare hooks status       Kiểm tra đã cài hook / quy tắc hay chưa
   aicare hooks uninstall    Gỡ hook / quy tắc của aicare (giữ nguyên cấu hình khác)
-  aicare bridge             Chạy cầu nối API tương thích OpenAI tại http://127.0.0.1:3612 (cho Open WebUI, Cherry Studio...)
-        [--port 3612] [--host 127.0.0.1] [--config file] [--check]
+  aicare bridge             Cầu nối API tương thích OpenAI tại http://127.0.0.1:3612 (tùy chọn, KHÔNG bắt buộc)
+        [--port 3612] [--host 127.0.0.1] [--config file] [--check] [--ensure]
+        Tự dò nhà cung cấp có sẵn trên máy: Ollama (11434), LM Studio (1234), hoặc biến OPENAI_API_KEY, DEEPSEEK_API_KEY...
+        --ensure: tự chạy nền nếu tìm thấy nhà cung cấp; không thấy thì báo cầu nối không cần thiết
   aicare hook stop          (nội bộ) Hook Stop chạy bằng stdin JSON từ Claude Code / Cursor
   aicare help               Hiện trợ giúp này
   aicare version            In phiên bản
@@ -50,11 +58,13 @@ Hook:
   AICARE_HOOK_MAX_BLOCKS=3             Số lần chặn tối đa cho một phiên trong 10 phút
   AICARE_HOOK_SELFCHECK_MAX_AGE_MIN=30 Thời hạn coi là 'vừa gọi self_check'
 
-Cầu nối (chọn một nhà cung cấp):
-  AICARE_BRIDGE_PROVIDER=openai|deepseek|gemini|groq|openrouter|ollama|custom
+Cầu nối (tùy chọn, không bắt buộc; mặc định tự dò nhà cung cấp trên máy):
+  AICARE_BRIDGE_PROVIDER=openai|deepseek|gemini|groq|openrouter|ollama|lmstudio|custom
   AICARE_BRIDGE_API_KEY=<khóa của bạn>   AICARE_BRIDGE_MODEL=<tên model>
   AICARE_BRIDGE_BASE_URL=<địa chỉ>       AICARE_BRIDGE_MAX_REVISIONS=2
   File cấu hình: .aicare/bridge.json (hoặc ~/.aicare/bridge.json)
+
+Cài tự động sau npm install: đặt AICARE_SKIP_POSTINSTALL=1 để tắt.
 `;
 
 function parseFlags(args) {
@@ -100,7 +110,9 @@ function cmdServe(flags, ctx) {
     });
   }
   ctx.stderr.write("aicare MCP server (stdio) đã sẵn sàng.\n");
-  return startStdio({ cwd: ctx.cwd, env: ctx.env, input: process.stdin, output: process.stdout }).then(() => 0);
+  // Claude Code đặt CLAUDE_PROJECT_DIR cho máy chủ MCP của plugin: ghi nhật ký vào đúng dự án của phiên.
+  const projectCwd = ctx.env?.CLAUDE_PROJECT_DIR || ctx.cwd;
+  return startStdio({ cwd: projectCwd, env: ctx.env, input: process.stdin, output: process.stdout }).then(() => 0);
 }
 
 async function cmdDoctor(ctx) {
@@ -287,6 +299,39 @@ function parsePlatforms(flags) {
   return { platforms: out };
 }
 
+async function cmdSetup(flags, ctx) {
+  const homeDir = resolveHome(ctx.env);
+  if (flags.remove) {
+    const res = removeSetup({ homeDir, platforms: APP_ORDER });
+    const removed = [
+      ...res.hooks.filter((r) => r.removed).map((r) => `${PLATFORM_LABEL[r.platform]} (hook/quy tắc)`),
+      ...res.mcp.filter((r) => r.removed).map((r) => `${PLATFORM_LABEL[r.platform]} (MCP)`)
+    ];
+    ctx.stdout.write(
+      removed.length
+        ? `Đã gỡ aicare khỏi: ${removed.join(", ")}. Giữ nguyên cấu hình khác của người dùng.\n`
+        : "Không có gì của aicare để gỡ.\n"
+    );
+    return 0;
+  }
+  if (flags.check) {
+    const st = setupStatus({ homeDir });
+    const test = await selfTest();
+    ctx.stdout.write(`Trạng thái aicare (thư mục người dùng: ${homeDir})\n`);
+    for (const id of APP_ORDER) {
+      const s = st[id];
+      ctx.stdout.write(
+        `  ${s.protected ? "✓" : "–"} ${s.label}: ${s.detected ? "có trên máy" : "chưa thấy cài"}; hook: ${s.hook ? "có" : "không"}, quy tắc: ${s.rules ? "có" : "không"}, MCP: ${s.mcp ? "có" : "không"}\n`
+      );
+    }
+    ctx.stdout.write(`  Tự kiểm tại máy (không khóa API, không gọi mạng): ${test.passed}/${test.total} đạt\n`);
+    return test.ok ? 0 : 1;
+  }
+  const res = await runSetup({ homeDir, cwd: ctx.cwd, binPath: BIN, nodePath: process.execPath });
+  ctx.stdout.write(res.lines.join("\n") + "\n");
+  return res.selfTest.ok ? 0 : 1;
+}
+
 function cmdHooks(sub, flags, ctx) {
   const parsed = parsePlatforms(flags);
   if (parsed.error) {
@@ -372,7 +417,8 @@ async function cmdHookStop(flags, ctx) {
     input = {};
   }
   try {
-    const res = runStopHook({ input, cwd: typeof input.cwd === "string" && input.cwd ? input.cwd : ctx.cwd, env: ctx.env, platform });
+    const projectCwd = typeof input.cwd === "string" && input.cwd ? input.cwd : ctx.env?.CLAUDE_PROJECT_DIR || ctx.cwd;
+    const res = runStopHook({ input, cwd: projectCwd, env: ctx.env, platform });
     if (res.output) ctx.stdout.write(JSON.stringify(res.output) + "\n");
     return 0;
   } catch (e) {
@@ -388,10 +434,11 @@ async function cmdHookStop(flags, ctx) {
 }
 
 async function cmdBridge(flags, ctx) {
-  const resolved = resolveBridgeConfig({
+  const resolved = await resolveBridgeConfigAuto({
     cwd: ctx.cwd,
     env: ctx.env,
-    file: typeof flags.config === "string" ? flags.config : undefined
+    file: typeof flags.config === "string" ? flags.config : undefined,
+    fetchImpl: ctx.fetchImpl
   });
   const { config, errors } = resolved;
   if (flags.port !== undefined) {
@@ -402,8 +449,41 @@ async function cmdBridge(flags, ctx) {
   if (typeof flags.host === "string") config.host = flags.host;
 
   if (errors.length) {
+    if (resolved.auto && flags.ensure) {
+      ctx.stdout.write(
+        "aicare bridge: cầu nối không cần thiết trên máy này.\n" +
+          errors.map((e) => `  – ${e}`).join("\n") +
+          "\n  Mở ứng dụng AI dùng MCP/hook là đã được bảo vệ; không phải làm gì thêm.\n"
+      );
+      return 0;
+    }
+    if (resolved.auto && flags.check) {
+      ctx.stdout.write(
+        "Cầu nối aicare: không tìm thấy nhà cung cấp có sẵn trên máy.\n" +
+          errors.map((e) => `  – ${e}`).join("\n") +
+          "\n  Cầu nối KHÔNG bắt buộc: các công cụ bảo vệ của aicare vẫn chạy tại máy, không cần khóa API.\n"
+      );
+      return 1;
+    }
     ctx.stderr.write("Cầu nối chưa cấu hình được:\n" + errors.map((e) => `  ✗ ${e}`).join("\n") + "\n\n" + bridgeHelp() + "\n");
     return 1;
+  }
+
+  if (flags.ensure) {
+    const base = `http://${config.host}:${config.port}`;
+    if (await isPortOpen(config.host, config.port)) {
+      ctx.stdout.write(`aicare bridge đã chạy sẵn tại ${base}/v1 (nhà cung cấp: ${config.provider}).\n`);
+      return 0;
+    }
+    const child = spawn(process.execPath, [BIN, "bridge", "--port", String(config.port), "--host", config.host], {
+      detached: true,
+      stdio: "ignore",
+      cwd: ctx.cwd,
+      env: { ...ctx.env }
+    });
+    child.unref();
+    ctx.stdout.write(`aicare bridge đã tự chạy nền tại ${base}/v1 (nhà cung cấp: ${config.provider}).\n`);
+    return 0;
   }
 
   const preset = PROVIDERS[config.provider] || { label: config.provider };
@@ -444,6 +524,23 @@ async function cmdBridge(flags, ctx) {
   });
 }
 
+function isPortOpen(host, port, timeoutMs = 400) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    const done = (v) => {
+      try {
+        socket.destroy();
+      } catch {
+        /* bỏ qua */
+      }
+      resolve(v);
+    };
+    socket.setTimeout(timeoutMs, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+}
+
 /**
  * Chạy CLI. Trả về mã thoát.
  * @param {string[]} argv
@@ -455,7 +552,8 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     stderr: io.stderr || process.stderr,
     stdin: io.stdin || process.stdin,
     env: io.env || process.env,
-    cwd: io.cwd || process.cwd()
+    cwd: io.cwd || process.cwd(),
+    fetchImpl: io.fetchImpl
   };
   const { flags, rest } = parseFlags(argv);
   const cmd = rest[0] || "help";
@@ -481,6 +579,9 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       return cmdState(flags, rest.slice(1), ctx);
     case "page":
       return cmdPage(ctx);
+    case "setup":
+    case "cai-dat":
+      return await cmdSetup(flags, ctx);
     case "hooks":
       return cmdHooks(rest[1], flags, ctx);
     case "hook":

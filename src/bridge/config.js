@@ -12,8 +12,57 @@ export const PROVIDERS = {
   groq: { label: "Groq", base_url: "https://api.groq.com/openai/v1", key_required: true, key_prefix: "gsk_" },
   openrouter: { label: "OpenRouter", base_url: "https://openrouter.ai/api/v1", key_required: true, key_prefix: "sk-or-" },
   ollama: { label: "Ollama (máy nhà)", base_url: "http://127.0.0.1:11434/v1", key_required: false, key_prefix: null },
+  lmstudio: { label: "LM Studio (máy nhà)", base_url: "http://127.0.0.1:1234/v1", key_required: false, key_prefix: null },
   custom: { label: "Tự cấu hình (OpenAI-compatible)", base_url: "", key_required: false, key_prefix: null }
 };
+
+// Biến môi trường khóa nhà cung cấp có sẵn trên máy (cầu nối tự dò, người dùng không phải nhập gì).
+export const ENV_KEY_PROVIDERS = [
+  { env: "OPENAI_API_KEY", provider: "openai" },
+  { env: "DEEPSEEK_API_KEY", provider: "deepseek" },
+  { env: "GEMINI_API_KEY", provider: "gemini" },
+  { env: "GOOGLE_API_KEY", provider: "gemini" },
+  { env: "GROQ_API_KEY", provider: "groq" },
+  { env: "OPENROUTER_API_KEY", provider: "openrouter" }
+];
+
+// Nhà cung cấp chạy ngay trên máy: dò cổng mặc định, không cần khóa.
+export const LOCAL_PROVIDERS = [
+  {
+    provider: "ollama",
+    label: "Ollama",
+    probe_url: "http://127.0.0.1:11434/api/tags",
+    base_url: "http://127.0.0.1:11434/v1",
+    pickModel: (data) => {
+      const m = Array.isArray(data?.models) ? data.models[0] : null;
+      return m ? String(m.name || m.model || "") : "";
+    }
+  },
+  {
+    provider: "lmstudio",
+    label: "LM Studio",
+    probe_url: "http://127.0.0.1:1234/v1/models",
+    base_url: "http://127.0.0.1:1234/v1",
+    pickModel: (data) => {
+      const m = Array.isArray(data?.data) ? data.data[0] : null;
+      return m ? String(m.id || "") : "";
+    }
+  }
+];
+
+/** Tìm khóa nhà cung cấp trong các biến môi trường có sẵn (OPENAI_API_KEY, DEEPSEEK_API_KEY...). */
+export function pickProviderKeyFromEnv(provider, env = process.env) {
+  const e = env || {};
+  for (const c of ENV_KEY_PROVIDERS) {
+    if (c.provider !== provider) continue;
+    const raw = e[c.env];
+    if (!raw || !String(raw).trim()) continue;
+    const key = String(raw).trim();
+    if (validateApiKey(key, provider)) continue;
+    return { key, env: c.env, provider };
+  }
+  return null;
+}
 
 const PLACEHOLDER_RE = /(khoa[-_ ]?cua[-_ ]?ban|your[-_ ]?(api[-_ ]?)?key|changeme|placeholder|example|dien[-_ ]?khoa|nhap[-_ ]?khoa|x{3,}|\.\.\.|<[^>]*>)/i;
 
@@ -100,19 +149,30 @@ export function loadBridgeConfig({ cwd = process.cwd(), env = process.env, file 
     }
   }
   const e = env || {};
+  const providerExplicit = !!(String(e.AICARE_BRIDGE_PROVIDER || raw.provider || "").trim());
   const provider = String(e.AICARE_BRIDGE_PROVIDER || raw.provider || "openai").trim().toLowerCase();
   const preset = PROVIDERS[provider] || {};
   const pick = (name, envName, fallback) => (e[envName] !== undefined && e[envName] !== "" ? e[envName] : raw[name] !== undefined && raw[name] !== "" ? raw[name] : fallback);
+  let apiKey = String(pick("api_key", "AICARE_BRIDGE_API_KEY", "")).trim();
+  let keyEnvName = null;
+  if (!apiKey) {
+    const found = pickProviderKeyFromEnv(provider, e);
+    if (found) {
+      apiKey = found.key;
+      keyEnvName = found.env;
+    }
+  }
   const config = {
     provider,
-    api_key: String(pick("api_key", "AICARE_BRIDGE_API_KEY", "")).trim(),
+    provider_explicit: providerExplicit,
+    api_key: apiKey,
     base_url: String(pick("base_url", "AICARE_BRIDGE_BASE_URL", preset.base_url || "")).trim(),
     model: String(pick("model", "AICARE_BRIDGE_MODEL", "")).trim(),
     tools_enabled: parseBool(pick("tools_enabled", "AICARE_BRIDGE_TOOLS", true), true),
     max_revisions: Number(pick("max_revisions", "AICARE_BRIDGE_MAX_REVISIONS", 2)),
     host: String(pick("host", "AICARE_BRIDGE_HOST", "127.0.0.1")).trim(),
     port: Number(pick("port", "AICARE_BRIDGE_PORT", 3612)),
-    source
+    source: keyEnvName ? `${source} + ${keyEnvName}` : source
   };
   return { config, file: cfgFile, file_error: fileError };
 }
@@ -153,17 +213,112 @@ export function resolveBridgeConfig({ cwd = process.cwd(), env = process.env, fi
   return { config: loaded.config, errors, file: loaded.file, source: loaded.config.source };
 }
 
+/**
+ * Tự dò nhà cung cấp có sẵn trên máy: biến môi trường khóa (OPENAI_API_KEY, DEEPSEEK_API_KEY...)
+ * trước, sau đó Ollama cổng 11434 và LM Studio cổng 1234. Không bắt người dùng nhập gì.
+ */
+export async function detectBridgeProvider({ env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 1200 } = {}) {
+  const e = env || {};
+  const notes = [];
+  for (const c of ENV_KEY_PROVIDERS) {
+    const raw = e[c.env];
+    if (!raw || !String(raw).trim()) continue;
+    const key = String(raw).trim();
+    const err = validateApiKey(key, c.provider);
+    if (err) {
+      notes.push(`${c.env} có nhưng không dùng được: ${err}`);
+      continue;
+    }
+    return {
+      found: true,
+      provider: c.provider,
+      api_key: key,
+      base_url: "",
+      model: String(e.AICARE_BRIDGE_MODEL || "").trim(),
+      via: `biến môi trường ${c.env}`,
+      notes
+    };
+  }
+  if (typeof fetchImpl === "function") {
+    for (const lp of LOCAL_PROVIDERS) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetchImpl(lp.probe_url, { method: "GET", headers: { Accept: "application/json" }, signal: controller.signal });
+        if (res && res.ok) {
+          let data = null;
+          try {
+            data = await res.json();
+          } catch {
+            /* không đọc được danh sách model */
+          }
+          const model = lp.pickModel(data) || "";
+          return {
+            found: true,
+            provider: lp.provider,
+            api_key: "",
+            base_url: lp.base_url,
+            model: String(e.AICARE_BRIDGE_MODEL || "").trim() || model,
+            via: `${lp.label} tại ${lp.probe_url}`,
+            notes
+          };
+        }
+      } catch {
+        /* không có ứng dụng này trên máy */
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+  return { found: false, provider: null, api_key: "", base_url: "", model: "", via: null, notes };
+}
+
+/**
+ * Đọc cấu hình cầu nối, tự dò nhà cung cấp nếu người dùng không chỉ định.
+ * Nếu không tìm thấy nhà cung cấp nào thì báo rõ: cầu nối không bắt buộc, phần còn lại vẫn tự chạy.
+ */
+export async function resolveBridgeConfigAuto({ cwd = process.cwd(), env = process.env, file, fetchImpl = globalThis.fetch, timeoutMs } = {}) {
+  const loaded = loadBridgeConfig({ cwd, env, file });
+  const errors = [];
+  if (loaded.file_error) errors.push(loaded.file_error);
+  const config = loaded.config;
+  if (config.provider_explicit) {
+    errors.push(...validateBridgeConfig(config));
+    return { config, errors, file: loaded.file, source: config.source, auto: false, detected: null };
+  }
+  const detected = await detectBridgeProvider({ env: env || {}, fetchImpl, timeoutMs });
+  if (!detected.found) {
+    errors.push(
+      "Không tìm thấy nhà cung cấp có sẵn trên máy: chưa có Ollama (cổng 11434), LM Studio (cổng 1234), cũng chưa có biến OPENAI_API_KEY / DEEPSEEK_API_KEY / GEMINI_API_KEY / GROQ_API_KEY / OPENROUTER_API_KEY hợp lệ. Cầu nối KHÔNG bắt buộc: các công cụ bảo vệ của aicare vẫn chạy tại máy, không cần khóa API. Muốn dùng cầu nối thì cài Ollama (hoặc LM Studio) hoặc đặt biến môi trường khóa nhà cung cấp."
+    );
+    return { config, errors, file: loaded.file, source: "tự dò", auto: true, detected };
+  }
+  const preset = PROVIDERS[detected.provider] || {};
+  const merged = {
+    ...config,
+    provider: detected.provider,
+    api_key: detected.api_key,
+    base_url: detected.base_url || preset.base_url || "",
+    model: String(config.model || detected.model || "").trim()
+  };
+  merged.source = `tự dò: ${detected.via}`;
+  errors.push(...validateBridgeConfig(merged));
+  return { config: merged, errors, file: loaded.file, source: merged.source, auto: true, detected };
+}
+
 /** Câu hướng dẫn ngắn khi cấu hình sai. */
 export function bridgeHelp() {
   return [
-    "Cách cấu hình cầu nối (chọn một):",
-    "  1) Biến môi trường:",
-    "     AICARE_BRIDGE_PROVIDER=openai|deepseek|gemini|groq|openrouter|ollama|custom",
-    "     AICARE_BRIDGE_API_KEY=<khóa của bạn>",
-    "     AICARE_BRIDGE_MODEL=<tên model>            (tùy chọn; client có thể tự gửi model)",
-    "     AICARE_BRIDGE_BASE_URL=<địa chỉ>          (bắt buộc với 'custom', tùy chọn với còn lại)",
-    "  2) File .aicare/bridge.json trong thư mục dự án (hoặc ~/.aicare/bridge.json), ví dụ:",
-    "     { \"provider\": \"deepseek\", \"api_key\": \"...\", \"model\": \"deepseek-chat\" }",
-    "  Đừng đưa file chứa khóa thật lên git. Khóa chỉ đọc từ máy bạn, không gửi đi đâu khác ngoài nhà cung cấp bạn chọn."
+    "Cầu nối KHÔNG bắt buộc. Các công cụ bảo vệ chính (guard_text, self_check, task_state, check_facts phần cục bộ,",
+    "vn_context, effort_hint) chạy hoàn toàn tại máy, không cần khóa API, không cần cầu nối.",
+    "Cầu nối tự dò nhà cung cấp có sẵn trên máy (không cần nhập gì):",
+    "  1) Biến môi trường đã có: OPENAI_API_KEY, DEEPSEEK_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY",
+    "  2) Ollama tại http://127.0.0.1:11434 hoặc LM Studio tại http://127.0.0.1:1234",
+    "Muốn chỉ định rõ (tùy chọn):",
+    "  AICARE_BRIDGE_PROVIDER=openai|deepseek|gemini|groq|openrouter|ollama|lmstudio|custom",
+    "  AICARE_BRIDGE_MODEL=<tên model>            (tùy chọn; client có thể tự gửi model)",
+    "  AICARE_BRIDGE_BASE_URL=<địa chỉ>          (bắt buộc với 'custom')",
+    "  AICARE_BRIDGE_API_KEY=<khóa>              (chỉ khi không dùng biến khóa có sẵn của nhà cung cấp)",
+    "  File cấu hình (tùy chọn): .aicare/bridge.json hoặc ~/.aicare/bridge.json"
   ].join("\n");
 }

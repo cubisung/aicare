@@ -2,6 +2,28 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/). Dự án dùng [SemVer](https://semver.org/lang/vi/).
 
+## [0.3.0] — 2026-12-31
+
+Cài một lần là chạy: giao AI cài là dùng được ngay — không cần gõ lệnh, không cần nhập khóa API, không cần chạy máy chủ.
+
+### Thêm mới
+
+- **Plugin Claude Code** (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/hooks.json`, `.mcp.json`): cài bằng một dòng `/plugin install aicare --marketplace cubisung/aicare` (hoặc `/plugin marketplace add cubisung/aicare` rồi `/plugin install aicare@aicare`). Plugin tự khai máy chủ MCP aicare (`node` + `${CLAUDE_PLUGIN_ROOT}/bin/aicare.js serve`) và hook Stop dạng exec form (`node` + args, không qua shell) cho mọi dự án — không cần `aicare hooks install` và không sửa `settings.json` từng dự án. Cú pháp manifest theo tài liệu chính thức Claude Code (plugin manifest reference, components, hooks, marketplace reference).
+- **Tự cài sau khi cài npm** (`scripts/postinstall.js`, `src/setup/index.js`): phát hiện Claude Code (`~/.claude`), Cursor (`~/.cursor`), Codex (`~/.codex`), Antigravity (`~/.gemini/config`), rồi cài hook, quy tắc (toàn máy: `~/.claude/CLAUDE.md`, `~/.cursor/rules/aicare.mdc`, `~/.codex/AGENTS.md`, `~/.gemini/config/rules/aicare.md`) và đăng ký MCP (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.codex/config.toml`, `~/.gemini/config/mcp_config.json`). Không hỏi, không ghi đè cấu hình khác, cấu hình hỏng thì giữ nguyên và báo. Tắt bằng `AICARE_SKIP_POSTINSTALL=1` / `AICARE_NO_AUTOINSTALL=1`.
+- **Lệnh `aicare setup`** (tên khác `aicare cai-dat`; `--check`, `--remove`): tự cài cho ứng dụng đang có, tự kiểm 8 mục công cụ tại máy (với môi trường rỗng, chặn mạng), in một dòng tiếng Việt: đã bảo vệ ứng dụng nào, chưa bảo vệ ứng dụng nào. Gỡ cài chỉ xoá mục của aicare.
+- **Cài một cú bấm cho Windows**: `cai-dat-aicare.bat` (CRLF, `chcp 65001`, mọi đường dẫn đặt trong nháy kép, tìm `node` trong PATH và các thư mục cài mặc định, gọi `aicare setup`, tự mở nodejs.org nếu chưa có Node.js) — chạy đúng khi đường dẫn có khoảng trắng hoặc tiếng Việt. Có hướng dẫn tạo lối tắt ngoài màn hình trong README.
+- **Không cần khóa API**: 7 công cụ bảo vệ chính (`guard_text`, `self_check`, `task_state`, `check_facts` phần cục bộ, `verify_claim` phần cục bộ, `vn_context`, `effort_hint`) chạy tại máy, không gọi mạng, không đòi biến môi trường nào; mặc định sau khi cài là dùng bản tại máy. Có test tiến trình con với môi trường trống (chỉ có `PATH`).
+- **Cầu nối tự dò nhà cung cấp**: khi không chỉ định, cầu nối tự tìm `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` có sẵn, rồi Ollama cổng 11434, LM Studio cổng 1234 (thêm nhà cung cấp `lmstudio`). Thêm `aicare bridge --ensure` tự chạy nền khi cần; không tìm thấy thì báo rõ "cầu nối không cần thiết", phần còn lại vẫn tự chạy. Cầu nối KHÔNG bắt buộc.
+- **Máy chủ MCP trong plugin** dùng `CLAUDE_PROJECT_DIR` (nếu có) để ghi nhật ký hoạt động vào đúng dự án của phiên; `hook stop` cũng nhận `CLAUDE_PROJECT_DIR`.
+- **Test mới** (tổng 135 test `node:test`, giữ 106 test cũ đạt hết): `test/plugin.test.js` (manifest, marketplace, hooks, MCP, chạy thật hook và máy chủ MCP từ manifest), `test/setup.test.js` (postinstall, phát hiện ứng dụng, không ghi đè cấu hình khác, tắt bằng biến môi trường, cấu hình hỏng, gỡ cài rồi kiểm lại, selfTest 8/8), `test/local.test.js` (7 công cụ với môi trường rỗng, chặn mạng), `test/bridge-autodetect.test.js` (tự dò nhà cung cấp, CLI), `test/windows.test.js` (cú pháp tĩnh `.bat`, đường dẫn có khoảng trắng và tiếng Việt).
+- Tài liệu: thêm mục "Cài một lần là xong" ở đầu `README.md`, cập nhật mục cài đặt, plugin Claude Code, cấu trúc thư mục, hook, cầu nối, giới hạn; cập nhật `README.en.md`, `templates/claude-code/.mcp.json`; `package.json` 0.3.0 (thêm `postinstall`, `files` cho plugin/hooks/bat).
+
+### Giới hạn đã biết
+
+- `cai-dat-aicare.bat` chưa chạy thử trên cmd.exe Windows thật; mới kiểm cú pháp tĩnh và chạy phần Node với đường dẫn có khoảng trắng/tiếng Việt.
+- Chưa thử plugin, postinstall hay cầu nối với ứng dụng thật hoặc khóa API thật.
+- Codex và Antigravity vẫn chỉ có quy tắc chữ (không có hook chặn mà aicare dùng). Cầu nối vẫn tùy chọn và không cần khóa nếu máy có Ollama/LM Studio.
+
 ## [0.2.0] — 2026-12-31
 
 Thêm lớp ép AI dùng công cụ ở bên ngoài: hook chặn câu trả lời và cầu nối API.

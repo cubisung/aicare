@@ -28,7 +28,7 @@ export const HOOK_SUPPORT = {
 const START = "<!-- aicare:bat-dau -->";
 const END = "<!-- aicare:ket-thuc -->";
 
-const RULES_BODY = `## BẮT BUỘC dùng công cụ aicare (do aicare cài — đừng sửa tay)
+export const RULES_BODY = `## BẮT BUỘC dùng công cụ aicare (do aicare cài — đừng sửa tay)
 
 Đây là quy tắc cứng, không phải gợi ý. Mỗi lần trả lời người dùng đều phải làm theo:
 
@@ -58,10 +58,12 @@ function resolveBase({ cwd, homeDir, global: isGlobal }) {
 
 function platformPaths(platform, opts) {
   const base = resolveBase(opts);
+  const isGlobal = !!opts.global;
+  const home = opts.homeDir || base;
   if (platform === "claude") {
     return {
       settings: path.join(base, ".claude", "settings.json"),
-      rules: path.join(base, "CLAUDE.md"),
+      rules: isGlobal ? path.join(home, ".claude", "CLAUDE.md") : path.join(base, "CLAUDE.md"),
       rulesKind: "markdown"
     };
   }
@@ -73,9 +75,14 @@ function platformPaths(platform, opts) {
     };
   }
   if (platform === "codex") {
-    return { rules: path.join(base, "AGENTS.md"), rulesKind: "markdown" };
+    // Codex đọc chỉ dẫn toàn máy ở ~/.codex/AGENTS.md, còn trong dự án thì ở AGENTS.md.
+    return { rules: isGlobal ? path.join(home, ".codex", "AGENTS.md") : path.join(base, "AGENTS.md"), rulesKind: "markdown" };
   }
-  return { rules: path.join(base, ".agent", "rules", "aicare.md"), rulesKind: "own-file" };
+  // Antigravity đọc quy tắc toàn máy ở ~/.gemini/config/rules/*.md; trong dự án giữ .agent/rules (bản cũ vẫn đọc được).
+  return {
+    rules: isGlobal ? path.join(home, ".gemini", "config", "rules", "aicare.md") : path.join(base, ".agent", "rules", "aicare.md"),
+    rulesKind: "own-file"
+  };
 }
 
 function readJson(file) {
@@ -256,29 +263,40 @@ export function installHooks({ platforms = ["claude"], cwd = process.cwd(), home
   const list = normalizePlatforms(platforms);
   const results = [];
   for (const platform of list) {
-    const p = platformPaths(platform, { cwd, homeDir, global: isGlobal });
-    const files = [];
-    let hookInstalled = false;
-    if (platform === "claude") {
-      upsertClaudeHook(p.settings, binPath);
-      files.push(p.settings);
-      hookInstalled = true;
-      upsertBlock(p.rules, rulesBlock());
-      files.push(p.rules);
-    } else if (platform === "cursor") {
-      upsertCursorHook(p.settings, binPath);
-      files.push(p.settings);
-      hookInstalled = true;
-      writeOwnRules(p.rules, `${rulesBlock()}`);
-      files.push(p.rules);
-    } else if (platform === "codex") {
-      upsertBlock(p.rules, rulesBlock());
-      files.push(p.rules);
-    } else {
-      writeOwnRules(p.rules, antigravityRules());
-      files.push(p.rules);
+    // Cấu hình hỏng của ứng dụng này không được làm dừng việc cài cho ứng dụng khác.
+    try {
+      const p = platformPaths(platform, { cwd, homeDir, global: isGlobal });
+      const files = [];
+      let hookInstalled = false;
+      if (platform === "claude") {
+        upsertClaudeHook(p.settings, binPath);
+        files.push(p.settings);
+        hookInstalled = true;
+        upsertBlock(p.rules, rulesBlock());
+        files.push(p.rules);
+      } else if (platform === "cursor") {
+        upsertCursorHook(p.settings, binPath);
+        files.push(p.settings);
+        hookInstalled = true;
+        writeOwnRules(p.rules, `${rulesBlock()}`);
+        files.push(p.rules);
+      } else if (platform === "codex") {
+        upsertBlock(p.rules, rulesBlock());
+        files.push(p.rules);
+      } else {
+        writeOwnRules(p.rules, antigravityRules());
+        files.push(p.rules);
+      }
+      results.push({ platform, hook: hookInstalled, files, note: HOOK_SUPPORT[platform].note });
+    } catch (e) {
+      results.push({
+        platform,
+        hook: false,
+        files: [],
+        error: String(e?.message || e),
+        note: `Bỏ qua ${PLATFORM_LABEL[platform]}: cấu hình hỏng hoặc không đọc được (${e?.message || e}). Giữ nguyên, không ghi đè.`
+      });
     }
-    results.push({ platform, hook: hookInstalled, files, note: HOOK_SUPPORT[platform].note });
   }
   return results;
 }

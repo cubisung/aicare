@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "aicare": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/aicare.js", "serve"],
+      "env": {
+        "AICARE_PLUGIN": "1"
+      }
+    }
+  }
+}

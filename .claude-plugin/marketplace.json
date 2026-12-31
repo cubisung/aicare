@@ -1,0 +1,17 @@
+{
+  "name": "aicare",
+  "description": "Marketplace nội bộ của aicare — cài một lần là có hook và máy chủ MCP cho mọi dự án.",
+  "owner": {
+    "name": "Lê Hồng Sơn (cubisung)",
+    "url": "https://github.com/cubisung"
+  },
+  "plugins": [
+    {
+      "name": "aicare",
+      "source": "./",
+      "description": "Tự khai máy chủ MCP aicare (guard_text, verify_claim, check_facts, task_state, self_check, vn_context, effort_hint) và hook Stop chặn câu trả lời rủi ro hoặc chưa tự kiểm. Không cần khóa API.",
+      "category": "security",
+      "tags": ["mcp", "hooks", "guardrails", "vietnam"]
+    }
+  ]
+}
